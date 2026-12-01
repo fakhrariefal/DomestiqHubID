@@ -10,6 +10,7 @@ import {
   ChevronUp,
   Coins,
   Download,
+  Edit3,
   FileCheck2,
   GitBranch,
   Headphones,
@@ -26,18 +27,34 @@ import {
   ShieldCheck,
   Sliders,
   Sparkles,
+  Trash2,
   Unlock,
   UserCheck,
+  UserCog,
   UserPlus,
   Users,
   XCircle,
 } from 'lucide-react';
+import { AccountingAutomationSection } from '../../components/director/AccountingAutomationSection';
+import { HrdOpsModule } from '../../components/director/HrdOpsModule';
 import {
   applyDirectorOrderInterventionInDb,
   createCorporateOpexLogInDb,
   createInternalTicketInDb,
+  deleteAutomatedJournalInDb,
+  deleteCorporateOpexLogInDb,
+  deleteHrdCandidateInDb,
+  deleteHrdEmployeeInDb,
+  deleteHrdLeaveInDb,
+  deleteInternalStaffInDb,
+  deleteInternalTicketInDb,
+  deleteMasterOrderInDb,
+  deletePartnerProfileInDb,
+  fetchAccountingSettingsInDb,
   fetchAllPartnerProfilesForDirector,
+  fetchAutomatedJournalsInDb,
   fetchCorporateOpexLogs,
+  fetchHrdDataInDb,
   fetchInternalRateCards,
   fetchInternalStaffForDirector,
   fetchInternalTickets,
@@ -46,12 +63,23 @@ import {
   inviteOrAssignInternalStaffInDb,
   toggleInternalStaffActiveInDb,
   updateCorporateOpexStatusInDb,
+  updateInternalStaffMemberInDb,
   updateInternalTicketStatusInDb,
+  updateJournalApprovalInDb,
   updateUserKybStatus,
+  upsertAccountingSettingsInDb,
+  upsertAutomatedJournalInDb,
+  upsertHrdCandidateInDb,
+  upsertHrdEmployeeInDb,
+  upsertHrdLeaveInDb,
   upsertInternalRateCardInDb,
 } from '../../lib/supabase';
 import type {
+  AccountingPolicySettings,
   AmlAntiPoachingFlag,
+  ApprovalGuardStatus,
+  AutomatedJournalEntry,
+  AutomatedJournalSourceEvent,
   CoOwnedToolingAsset,
   CorporateComplianceItem,
   CorporateOpexCategory,
@@ -61,6 +89,9 @@ import type {
   ExecutiveModuleKey,
   FactoryKurScoreEntry,
   FactorySpkStage,
+  HrdEmployeeRecord,
+  HrdLeaveRequest,
+  HrdRecruitmentCandidate,
   InternalRateCard,
   InternalStaffMember,
   InternalStaffRole,
@@ -76,11 +107,14 @@ import type {
 import {
   applyDirectorInterventionUpdate,
   applyPartnerKybDecision,
+  buildAutomatedJournalsFromOrders,
   buildEcosystemPulse,
   calculateRateCardPricing,
   clampEnterpriseMarginPct,
   clampStarterMarginPct,
+  DEFAULT_ACCOUNTING_POLICY,
   DEPARTMENT_PRESETS,
+  evaluateCeilingApproval,
   exportPpmseLedgerCsv,
   filterInternalTickets,
   filterOrdersForDirector,
@@ -89,8 +123,12 @@ import {
   getPermissionsForInternalRole,
   getSlaStatusInfo,
   INITIAL_AGING_ALERTS,
+  INITIAL_AUTOMATED_JOURNALS,
   INITIAL_CORPORATE_COMPLIANCE,
   INITIAL_CORPORATE_OPEX_LOGS,
+  INITIAL_HRD_CANDIDATES,
+  INITIAL_HRD_EMPLOYEES,
+  INITIAL_HRD_LEAVES,
   INITIAL_INTERNAL_RATE_CARDS,
   INITIAL_INTERNAL_STAFF,
   INITIAL_INTERNAL_TICKETS,
@@ -103,9 +141,14 @@ import {
   INITIAL_TOOLING_ASSETS,
   INTERNAL_ROLE_LABELS,
   mergeOrdersIntoPpmseLedger,
+  normalizeAllowedDomains,
+  readClearedDummyIds,
+  recomputeJournalWithSettings,
   summarizeCorporateOpex,
+  summarizeHrdPayroll,
   summarizePpmseLedger,
   validateInternalStaffEmail,
+  writeClearedDummyIds,
   type OrderInterventionFilter,
 } from '../../utils/directorLogic';
 import { formatCurrencyAmount, formatIdr } from '../../utils/profitSimulator';
@@ -137,6 +180,7 @@ const STAFF_INVITE_ROLES: Array<Exclude<InternalStaffRole, 'super_admin'>> = [
   'ops_kyb',
   'ops_finance',
   'ops_support',
+  'ops_hrd',
 ];
 
 const FACTORY_OPTIONS = [
@@ -189,30 +233,62 @@ export function DirectorCommandCenter({
   const [ledgerPeriod, setLedgerPeriod] =
     useState<PpmseLedgerPeriod>('dec_2026');
 
+  const [clearedDummyIds, setClearedDummyIds] = useState<string[]>(() =>
+    readClearedDummyIds()
+  );
+
   const [rateCards, setRateCards] = useState<InternalRateCard[]>(
     INITIAL_INTERNAL_RATE_CARDS
   );
-  const [partners, setPartners] = useState<UserProfile[]>(INITIAL_PARTNER_QUEUE);
-  const [orders, setOrders] = useState<DirectorOrderIntervention[]>(
-    INITIAL_ORDER_INTERVENTIONS
+  const [basePpmseLedger, setBasePpmseLedger] = useState<PpmseLedgerEntry[]>(() => {
+    const cleared = new Set(readClearedDummyIds());
+    return INITIAL_PPMSE_LEDGER.filter((r) => !cleared.has(r.ledger_code));
+  });
+  const [partners, setPartners] = useState<UserProfile[]>(() => {
+    const cleared = new Set(readClearedDummyIds());
+    return INITIAL_PARTNER_QUEUE.filter((p) => !cleared.has(p.id));
+  });
+  const [orders, setOrders] = useState<DirectorOrderIntervention[]>(() => {
+    const cleared = new Set(readClearedDummyIds());
+    return INITIAL_ORDER_INTERVENTIONS.filter((o) => !cleared.has(o.order_code));
+  });
+  const [commitments, setCommitments] = useState<InvestorCommitmentEntry[]>(() => {
+    const cleared = new Set(readClearedDummyIds());
+    return INITIAL_INVESTOR_COMMITMENTS.filter((c) => !cleared.has(c.id));
+  });
+  const [kurScores, setKurScores] = useState<FactoryKurScoreEntry[]>(() => {
+    const cleared = new Set(readClearedDummyIds());
+    return INITIAL_KUR_SCORES.filter((k) => !cleared.has(k.factory_code));
+  });
+  const [toolingAssets, setToolingAssets] = useState<CoOwnedToolingAsset[]>(() => {
+    const cleared = new Set(readClearedDummyIds());
+    return INITIAL_TOOLING_ASSETS.filter((t) => !cleared.has(t.asset_code));
+  });
+  const [agingAlerts, setAgingAlerts] = useState<StorageAgingAlert[]>(() => {
+    const cleared = new Set(readClearedDummyIds());
+    return INITIAL_AGING_ALERTS.filter((a) => !cleared.has(a.rack_code));
+  });
+  const [securityFlags, setSecurityFlags] = useState<AmlAntiPoachingFlag[]>(() => {
+    const cleared = new Set(readClearedDummyIds());
+    return INITIAL_SECURITY_FLAGS.filter((f) => !cleared.has(f.flag_code));
+  });
+
+  // Accounting Policy & Automated General Ledger
+  const [accountingPolicy, setAccountingPolicy] =
+    useState<AccountingPolicySettings>(DEFAULT_ACCOUNTING_POLICY);
+  const [automatedJournals, setAutomatedJournals] = useState<AutomatedJournalEntry[]>(
+    () => {
+      const cleared = new Set(readClearedDummyIds());
+      return INITIAL_AUTOMATED_JOURNALS.filter((j) => !cleared.has(j.journal_code));
+    }
   );
-  const [commitments, setCommitments] = useState<InvestorCommitmentEntry[]>(
-    INITIAL_INVESTOR_COMMITMENTS
-  );
-  const [kurScores, setKurScores] =
-    useState<FactoryKurScoreEntry[]>(INITIAL_KUR_SCORES);
-  const [toolingAssets, setToolingAssets] =
-    useState<CoOwnedToolingAsset[]>(INITIAL_TOOLING_ASSETS);
-  const [agingAlerts, setAgingAlerts] =
-    useState<StorageAgingAlert[]>(INITIAL_AGING_ALERTS);
-  const [securityFlags, setSecurityFlags] = useState<AmlAntiPoachingFlag[]>(
-    INITIAL_SECURITY_FLAGS
-  );
+  const [newDomainInput, setNewDomainInput] = useState('');
 
   // Module 6 (Staff) & Module 7 (Corporate OpEx, Tickets, Compliance) States
-  const [internalStaff, setInternalStaff] = useState<InternalStaffMember[]>(
-    INITIAL_INTERNAL_STAFF
-  );
+  const [internalStaff, setInternalStaff] = useState<InternalStaffMember[]>(() => {
+    const cleared = new Set(readClearedDummyIds());
+    return INITIAL_INTERNAL_STAFF.filter((s) => !cleared.has(s.id));
+  });
   const [staffEmailInput, setStaffEmailInput] = useState('');
   const [staffNameInput, setStaffNameInput] = useState('');
   const [staffRoleInput, setStaffRoleInput] =
@@ -220,18 +296,27 @@ export function DirectorCommandCenter({
   const [staffDeptInput, setStaffDeptInput] = useState(
     DEPARTMENT_PRESETS.ops_dispatch
   );
+  const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
+  const [editStaffDraft, setEditStaffDraft] = useState<{
+    email: string;
+    full_name: string;
+    role: InternalStaffRole;
+    department_title: string;
+  } | null>(null);
 
-  const [opexLogs, setOpexLogs] = useState<CorporateOpexLog[]>(
-    INITIAL_CORPORATE_OPEX_LOGS
-  );
+  const [opexLogs, setOpexLogs] = useState<CorporateOpexLog[]>(() => {
+    const cleared = new Set(readClearedDummyIds());
+    return INITIAL_CORPORATE_OPEX_LOGS.filter((o) => !cleared.has(o.opex_code));
+  });
   const [opexCategoryInput, setOpexCategoryInput] =
     useState<CorporateOpexCategory>('Operasional Survei Pabrik');
   const [opexDescInput, setOpexDescInput] = useState('');
   const [opexAmountInput, setOpexAmountInput] = useState('4500000');
 
-  const [tickets, setTickets] = useState<InternalTicket[]>(
-    INITIAL_INTERNAL_TICKETS
-  );
+  const [tickets, setTickets] = useState<InternalTicket[]>(() => {
+    const cleared = new Set(readClearedDummyIds());
+    return INITIAL_INTERNAL_TICKETS.filter((t) => !cleared.has(t.ticket_code));
+  });
   const [ticketStatusFilter, setTicketStatusFilter] = useState<
     'all' | InternalTicket['status']
   >('all');
@@ -244,9 +329,28 @@ export function DirectorCommandCenter({
   const [ticketDeptInput, setTicketDeptInput] =
     useState<Exclude<InternalStaffRole, 'super_admin'>>('ops_dispatch');
 
-  const [complianceItems, setComplianceItems] = useState<
-    CorporateComplianceItem[]
-  >(INITIAL_CORPORATE_COMPLIANCE);
+  const [complianceItems, setComplianceItems] = useState<CorporateComplianceItem[]>(
+    () => {
+      const cleared = new Set(readClearedDummyIds());
+      return INITIAL_CORPORATE_COMPLIANCE.filter((c) => !cleared.has(c.code));
+    }
+  );
+
+  // Module 8 (Internal HRD PT DHID) States
+  const [hrdEmployees, setHrdEmployees] = useState<HrdEmployeeRecord[]>(() => {
+    const cleared = new Set(readClearedDummyIds());
+    return INITIAL_HRD_EMPLOYEES.filter((e) => !cleared.has(e.employee_code));
+  });
+  const [hrdLeaves, setHrdLeaves] = useState<HrdLeaveRequest[]>(() => {
+    const cleared = new Set(readClearedDummyIds());
+    return INITIAL_HRD_LEAVES.filter((l) => !cleared.has(l.leave_code));
+  });
+  const [hrdCandidates, setHrdCandidates] = useState<HrdRecruitmentCandidate[]>(
+    () => {
+      const cleared = new Set(readClearedDummyIds());
+      return INITIAL_HRD_CANDIDATES.filter((c) => !cleared.has(c.candidate_code));
+    }
+  );
 
   // Filters & Search States
   const [ledgerStatusFilter, setLedgerStatusFilter] = useState<
@@ -326,6 +430,9 @@ export function DirectorCommandCenter({
         staffRes,
         opexRes,
         ticketsRes,
+        accountingRes,
+        journalsRes,
+        hrdRes,
       ] = await Promise.all([
         permissions.allowedModules.includes('kyb_curation')
           ? fetchAllPartnerProfilesForDirector(false)
@@ -349,6 +456,15 @@ export function DirectorCommandCenter({
         permissions.canViewSupportTickets
           ? fetchInternalTickets(false)
           : Promise.resolve({ data: [], error: null }),
+        permissions.canManageAccountingPolicy || permissions.canManageStaff
+          ? fetchAccountingSettingsInDb(false)
+          : Promise.resolve({ data: null, error: null }),
+        permissions.canViewClientFinancials
+          ? fetchAutomatedJournalsInDb(false)
+          : Promise.resolve({ data: [], error: null }),
+        permissions.canManageHrd
+          ? fetchHrdDataInDb(false)
+          : Promise.resolve({ employees: [], leaves: [], candidates: [], error: null }),
       ]);
       setSyncingDb(false);
 
@@ -380,6 +496,21 @@ export function DirectorCommandCenter({
       if (ticketsRes.data.length > 0) {
         setTickets(ticketsRes.data);
       }
+      if (accountingRes.data) {
+        setAccountingPolicy(accountingRes.data);
+      }
+      if (journalsRes.data.length > 0) {
+        setAutomatedJournals(journalsRes.data);
+      }
+      if (hrdRes.employees.length > 0) {
+        setHrdEmployees(hrdRes.employees);
+      }
+      if (hrdRes.leaves.length > 0) {
+        setHrdLeaves(hrdRes.leaves);
+      }
+      if (hrdRes.candidates.length > 0) {
+        setHrdCandidates(hrdRes.candidates);
+      }
 
       setLastSyncedAt(
         new Date().toLocaleTimeString('id-ID', {
@@ -397,6 +528,9 @@ export function DirectorCommandCenter({
           staffRes.error,
           opexRes.error,
           ticketsRes.error,
+          accountingRes.error,
+          journalsRes.error,
+          hrdRes.error,
         ].filter(Boolean);
         setFeedback(
           errors.length > 0
@@ -415,6 +549,8 @@ export function DirectorCommandCenter({
       isPreview,
       permissions.allowedModules,
       permissions.canEditRateCards,
+      permissions.canManageAccountingPolicy,
+      permissions.canManageHrd,
       permissions.canManageStaff,
       permissions.canViewClientFinancials,
       permissions.canViewOpex,
@@ -427,10 +563,32 @@ export function DirectorCommandCenter({
     void loadLiveDirectorData(false);
   }, [loadLiveDirectorData]);
 
+  // Helper to permanently remember deleted dummy record IDs in localStorage
+  const markDummyCleared = useCallback((ids: string[]) => {
+    setClearedDummyIds((prev) => {
+      const next = Array.from(new Set([...prev, ...ids]));
+      writeClearedDummyIds(next);
+      return next;
+    });
+  }, []);
+
+  // Automatically reflect new live orders in Automated General Ledger
+  const syncedAutomatedJournals = useMemo(
+    () =>
+      buildAutomatedJournalsFromOrders(orders, accountingPolicy, automatedJournals)
+        .filter((j) => !clearedDummyIds.includes(j.journal_code)),
+    [orders, accountingPolicy, automatedJournals, clearedDummyIds]
+  );
+
   // Derived Executive Data
   const mergedLedger = useMemo(
-    () => mergeOrdersIntoPpmseLedger(INITIAL_PPMSE_LEDGER, orders),
-    [orders]
+    () =>
+      mergeOrdersIntoPpmseLedger(
+        basePpmseLedger,
+        orders,
+        accountingPolicy
+      ),
+    [basePpmseLedger, orders, accountingPolicy]
   );
 
   const ledgerSummary = useMemo(
@@ -783,7 +941,10 @@ export function DirectorCommandCenter({
     setFeedback(null);
     if (!permissions.canManageStaff) return;
 
-    const emailCheck = validateInternalStaffEmail(staffEmailInput);
+    const emailCheck = validateInternalStaffEmail(
+      staffEmailInput,
+      accountingPolicy.allowed_corporate_domains
+    );
     if (!emailCheck.valid) {
       setFeedback({
         type: 'error',
@@ -860,6 +1021,166 @@ export function DirectorCommandCenter({
     );
   };
 
+  const handleStartEditStaff = (member: InternalStaffMember) => {
+    setEditingStaffId(member.id);
+    setEditStaffDraft({
+      email: member.email,
+      full_name: member.full_name,
+      role: member.role,
+      department_title: member.department_title,
+    });
+    setFeedback(null);
+  };
+
+  const handleSaveStaffEdit = async (member: InternalStaffMember) => {
+    setFeedback(null);
+    if (!permissions.canManageStaff || !editStaffDraft) return;
+
+    const emailCheck = validateInternalStaffEmail(
+      editStaffDraft.email,
+      accountingPolicy.allowed_corporate_domains
+    );
+    if (!emailCheck.valid) {
+      setFeedback({
+        type: 'error',
+        text: emailCheck.error ?? 'Email korporat staf tidak valid.',
+      });
+      return;
+    }
+
+    const cleanName = editStaffDraft.full_name.trim();
+    const cleanDept =
+      editStaffDraft.department_title.trim() ||
+      (editStaffDraft.role === 'super_admin'
+        ? 'Direksi PT Domestiq Hub Indonesia'
+        : DEPARTMENT_PRESETS[editStaffDraft.role]);
+
+    if (cleanName.length < 2) {
+      setFeedback({
+        type: 'error',
+        text: 'Nama staf minimal 2 karakter.',
+      });
+      return;
+    }
+
+    setInternalStaff((prev) =>
+      prev.map((m) =>
+        m.id === member.id
+          ? {
+              ...m,
+              email: emailCheck.normalizedEmail,
+              full_name: cleanName,
+              role: editStaffDraft.role,
+              department_title: cleanDept,
+            }
+          : m
+      )
+    );
+
+    const dbRes = await updateInternalStaffMemberInDb(
+      member.id,
+      {
+        email: emailCheck.normalizedEmail,
+        full_name: cleanName,
+        role: editStaffDraft.role,
+        department_title: cleanDept,
+      },
+      isPreview
+    );
+
+    setEditingStaffId(null);
+    setEditStaffDraft(null);
+    setFeedback(
+      dbRes.error
+        ? {
+            type: 'error',
+            text: `Perubahan staf tersimpan lokal. Catatan Supabase: ${dbRes.error}`,
+          }
+        : {
+            type: 'success',
+            text: `Data & email staf ${cleanName} (${emailCheck.normalizedEmail}) berhasil diperbarui.`,
+          }
+    );
+  };
+
+  const handleDeleteStaffMember = async (member: InternalStaffMember) => {
+    setFeedback(null);
+    if (!permissions.canDeleteAdminRecords) return;
+    if (member.role === 'super_admin' && member.email === profile.email) {
+      setFeedback({
+        type: 'error',
+        text: 'Akun Direktur Utama aktif tidak dapat dihapus.',
+      });
+      return;
+    }
+
+    markDummyCleared([member.id]);
+    setInternalStaff((prev) => prev.filter((m) => m.id !== member.id));
+    await deleteInternalStaffInDb(member, isPreview);
+    setFeedback({
+      type: 'success',
+      text: `Akun staf ${member.full_name} (${member.email}) dihapus permanen (Khusus Admin).`,
+    });
+  };
+
+  const handleAddCorporateDomain = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    if (!permissions.canManageStaff) return;
+
+    const clean = newDomainInput.trim().toLowerCase().replace(/^@/, '');
+    if (!clean) return;
+    if (clean !== '*' && !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(clean)) {
+      setFeedback({
+        type: 'error',
+        text: 'Masukkan domain valid seperti domestiqhub.com, perusahaan.co.id, atau * untuk semua domain.',
+      });
+      return;
+    }
+
+    const nextDomains = normalizeAllowedDomains([
+      ...accountingPolicy.allowed_corporate_domains,
+      clean,
+    ]);
+    const nextPolicy: AccountingPolicySettings = {
+      ...accountingPolicy,
+      allowed_corporate_domains: nextDomains,
+    };
+    setAccountingPolicy(nextPolicy);
+    setNewDomainInput('');
+    await upsertAccountingSettingsInDb(nextPolicy, isPreview);
+    setFeedback({
+      type: 'success',
+      text: `Domain email korporat "${clean === '*' ? '* (Semua Domain)' : `@${clean}`}" ditambahkan ke daftar izinkan.`,
+    });
+  };
+
+  const handleRemoveCorporateDomain = async (domain: string) => {
+    setFeedback(null);
+    if (!permissions.canManageStaff) return;
+    if (accountingPolicy.allowed_corporate_domains.length <= 1) {
+      setFeedback({
+        type: 'error',
+        text: 'Minimal harus ada 1 domain email korporat atau wildcard (*) yang aktif.',
+      });
+      return;
+    }
+
+    const nextDomains = accountingPolicy.allowed_corporate_domains.filter(
+      (d) => d !== domain
+    );
+    const nextPolicy: AccountingPolicySettings = {
+      ...accountingPolicy,
+      allowed_corporate_domains: nextDomains,
+    };
+    setAccountingPolicy(nextPolicy);
+    await upsertAccountingSettingsInDb(nextPolicy, isPreview);
+    setFeedback({
+      type: 'success',
+      text: `Domain "${domain === '*' ? '*' : `@${domain}`}" dihapus dari aturan undangan staf.`,
+    });
+  };
+
   const handleToggleStaffActive = async (member: InternalStaffMember) => {
     setFeedback(null);
     if (!permissions.canManageStaff) return;
@@ -901,6 +1222,7 @@ export function DirectorCommandCenter({
       return;
     }
 
+    const ceilingCheck = evaluateCeilingApproval(amount, accountingPolicy);
     const opexCode = `OPX-2026-${String(Math.floor(1210 + Math.random() * 880))}`;
     const newLog: CorporateOpexLog = {
       id: `opx-${Date.now()}`,
@@ -909,8 +1231,11 @@ export function DirectorCommandCenter({
       description: opexDescInput.trim(),
       amount_idr: amount,
       incurred_date: new Date().toISOString().slice(0, 10),
-      approved_by: profile.full_name,
-      status: 'Diajukan',
+      approved_by: ceilingCheck.requiresApproval
+        ? 'Menunggu Approval Limit'
+        : 'Sistem Otomatis',
+      status: ceilingCheck.requiresApproval ? 'Diajukan' : 'Disetujui',
+      approval_status: ceilingCheck.status,
     };
 
     setOpexLogs((prev) => [newLog, ...prev]);
@@ -927,10 +1252,40 @@ export function DirectorCommandCenter({
       isPreview
     );
 
+    // Automatically post double-entry OpEx journal to General Ledger
+    const autoJournal = recomputeJournalWithSettings(
+      {
+        id: `jrn-${Date.now()}`,
+        journal_code: `JRN-OPX-${opexCode.slice(-4)}`,
+        created_at: new Date().toISOString(),
+        source_event: 'OpEx Korporat',
+        reference_code: opexCode,
+        brand_or_subject: `${newLog.category} — ${newLog.description}`,
+        debit_account: '5101 · Beban Operasional & OpEx PT DHID',
+        credit_account: '1102 · Kas Operasional PT DHID (Terpisah Escrow)',
+        gross_amount_idr: amount,
+        recognized_revenue_idr: 0,
+        escrow_liability_idr: 0,
+        tax_payable_idr: 0,
+        approval_status: ceilingCheck.status,
+        approved_by: ceilingCheck.requiresApproval
+          ? undefined
+          : 'Sistem Otomatis (< Ambang Batas)',
+        note: ceilingCheck.requiresApproval
+          ? `Nominal ${ceilingCheck.ratioPct}% mendekati/melebihi batas atas — perlu approval.`
+          : 'Dicatat & disetujui otomatis ke Pembukuan Besar.',
+      },
+      accountingPolicy
+    );
+    setAutomatedJournals((prev) => [autoJournal, ...prev]);
+    await upsertAutomatedJournalInDb(autoJournal, isPreview);
+
     setOpexDescInput('');
     setFeedback({
       type: 'success',
-      text: `Catatan OpEx internal ${opexCode} dicatat terpisah dari Rekening Escrow Klien.`,
+      text: ceilingCheck.requiresApproval
+        ? `OpEx ${opexCode} & Jurnal ${autoJournal.journal_code} tercatat dan ditandai PERLU APPROVAL (mencapai ${ceilingCheck.ratioPct}% batas atas).`
+        : `OpEx ${opexCode} & Jurnal ${autoJournal.journal_code} tercatat dan OTOMATIS DISETUJUI (di bawah batas atas).`,
     });
   };
 
@@ -944,7 +1299,15 @@ export function DirectorCommandCenter({
     setOpexLogs((prev) =>
       prev.map((row) =>
         row.opex_code === opexCode
-          ? { ...row, status: nextStatus, approved_by: profile.full_name }
+          ? {
+              ...row,
+              status: nextStatus,
+              approved_by: profile.full_name,
+              approval_status:
+                nextStatus === 'Disetujui' || nextStatus === 'Dibayar Petty Cash'
+                  ? 'Disetujui Manual'
+                  : row.approval_status,
+            }
           : row
       )
     );
@@ -957,6 +1320,558 @@ export function DirectorCommandCenter({
     setFeedback({
       type: 'success',
       text: `Status biaya operasional ${opexCode} diperbarui menjadi "${nextStatus}".`,
+    });
+  };
+
+  const handleSaveAccountingPolicy = async (next: AccountingPolicySettings) => {
+    setFeedback(null);
+    if (!permissions.canManageAccountingPolicy) return;
+    const normalized: AccountingPolicySettings = {
+      ...next,
+      default_platform_take_rate_pct: Math.max(
+        1,
+        Math.min(45, Number(next.default_platform_take_rate_pct) || 12)
+      ),
+      export_handling_fee_pct: Math.max(
+        0,
+        Math.min(25, Number(next.export_handling_fee_pct) || 2.5)
+      ),
+      ppn_rate_pct: Math.max(0, Math.min(20, Number(next.ppn_rate_pct) || 11)),
+      pph_service_rate_pct: Math.max(
+        0,
+        Math.min(20, Number(next.pph_service_rate_pct) || 2)
+      ),
+      escrow_admin_fee_idr: Math.max(0, Math.round(next.escrow_admin_fee_idr || 0)),
+      auto_approve_ceiling_idr: Math.max(
+        1_000_000,
+        Math.round(next.auto_approve_ceiling_idr || 250_000_000)
+      ),
+      near_ceiling_warning_pct: Math.max(
+        50,
+        Math.min(100, Number(next.near_ceiling_warning_pct) || 85)
+      ),
+      allowed_corporate_domains: normalizeAllowedDomains(
+        next.allowed_corporate_domains
+      ),
+    };
+
+    setAccountingPolicy(normalized);
+    setAutomatedJournals((prev) =>
+      prev.map((j) => recomputeJournalWithSettings(j, normalized))
+    );
+    const res = await upsertAccountingSettingsInDb(normalized, isPreview);
+    setFeedback(
+      res.error
+        ? {
+            type: 'error',
+            text: `Kebijakan akunting diperbarui lokal. Catatan Supabase: ${res.error}`,
+          }
+        : {
+            type: 'success',
+            text: `Nilai pendapatan (${normalized.default_platform_take_rate_pct}%) & batas approval otomatis (${formatIdr(
+              normalized.auto_approve_ceiling_idr
+            )}) disimpan dan langsung diterapkan ke Pembukuan Besar.`,
+          }
+    );
+  };
+
+  const handleApproveOrRejectJournal = async (
+    journalCode: string,
+    decision: Extract<ApprovalGuardStatus, 'Disetujui Manual' | 'Ditolak'>
+  ) => {
+    setFeedback(null);
+    if (!permissions.canApproveNearCeiling) return;
+    setAutomatedJournals((prev) =>
+      prev.map((j) =>
+        j.journal_code === journalCode
+          ? {
+              ...j,
+              approval_status: decision,
+              approved_by: profile.full_name,
+            }
+          : j
+      )
+    );
+    await updateJournalApprovalInDb(
+      journalCode,
+      decision,
+      profile.full_name,
+      isPreview
+    );
+    setFeedback({
+      type: 'success',
+      text: `Jurnal ${journalCode} ditandai "${decision}" oleh ${profile.full_name}.`,
+    });
+  };
+
+  const handleCreateManualJournal = async (input: {
+    source_event: AutomatedJournalSourceEvent;
+    reference_code: string;
+    brand_or_subject: string;
+    gross_amount_idr: number;
+    note: string;
+  }) => {
+    setFeedback(null);
+    if (!permissions.canManageAccountingPolicy) return;
+    const journalCode = `JRN-2026-${String(Math.floor(900 + Math.random() * 899))}`;
+    const draftJournal: AutomatedJournalEntry = recomputeJournalWithSettings(
+      {
+        id: `jrn-${Date.now()}`,
+        journal_code: journalCode,
+        created_at: new Date().toISOString(),
+        source_event: input.source_event,
+        reference_code: input.reference_code,
+        brand_or_subject: input.brand_or_subject,
+        debit_account: '1101 · Rekening Giro Escrow / Kas PT DHID',
+        credit_account: '4101 · Pendapatan Komisi Platform & Penyesuaian',
+        gross_amount_idr: input.gross_amount_idr,
+        recognized_revenue_idr: 0,
+        escrow_liability_idr: 0,
+        tax_payable_idr: 0,
+        approval_status: 'Otomatis Disetujui',
+        approved_by: profile.full_name,
+        note: input.note,
+      },
+      accountingPolicy
+    );
+    setAutomatedJournals((prev) => [draftJournal, ...prev]);
+    await upsertAutomatedJournalInDb(draftJournal, isPreview);
+    setFeedback({
+      type: 'success',
+      text: `Jurnal manual ${journalCode} dicatat dengan status "${draftJournal.approval_status}".`,
+    });
+  };
+
+  // Granular Delete Handlers (Admin-Only vs Staff+Admin)
+  const handleDeleteJournal = async (journalCode: string) => {
+    setFeedback(null);
+    if (!permissions.canDeleteAdminRecords) return;
+    markDummyCleared([journalCode]);
+    setAutomatedJournals((prev) =>
+      prev.filter((j) => j.journal_code !== journalCode)
+    );
+    await deleteAutomatedJournalInDb(journalCode, isPreview);
+    setFeedback({
+      type: 'success',
+      text: `Jurnal buku besar ${journalCode} dihapus (Khusus Admin).`,
+    });
+  };
+
+  const handleDeleteBaseLedgerEntry = (ledgerCode: string) => {
+    if (!permissions.canDeleteAdminRecords) return;
+    markDummyCleared([ledgerCode]);
+    setBasePpmseLedger((prev) =>
+      prev.filter((r) => r.ledger_code !== ledgerCode)
+    );
+    setFeedback({
+      type: 'success',
+      text: `Entri PPMSE Ledger ${ledgerCode} dihapus dari buku besar (Khusus Admin).`,
+    });
+  };
+
+  const handleDeletePartnerProfile = async (partner: UserProfile) => {
+    if (!permissions.canDeleteAdminRecords) return;
+    markDummyCleared([partner.id]);
+    setPartners((prev) => prev.filter((p) => p.id !== partner.id));
+    await deletePartnerProfileInDb(partner.id, isPreview);
+    setFeedback({
+      type: 'success',
+      text: `Data mitra ${partner.brand_name} dihapus permanen (Khusus Admin).`,
+    });
+  };
+
+  const handleDeleteOrder = async (ord: DirectorOrderIntervention) => {
+    if (!permissions.canDeleteAdminRecords) return;
+    markDummyCleared([ord.order_code, ord.spk_code]);
+    setOrders((prev) => prev.filter((o) => o.order_code !== ord.order_code));
+    await deleteMasterOrderInDb(ord.order_code, isPreview);
+    setFeedback({
+      type: 'success',
+      text: `Master Order ${ord.order_code} & SPK ${ord.spk_code} dihapus (Khusus Admin).`,
+    });
+  };
+
+  const handleDeleteCommitment = (cmt: InvestorCommitmentEntry) => {
+    if (!permissions.canDeleteAdminRecords) return;
+    markDummyCleared([cmt.id]);
+    setCommitments((prev) => prev.filter((c) => c.id !== cmt.id));
+    setFeedback({
+      type: 'success',
+      text: `Komitmen SCF ${cmt.deal_code} dihapus (Khusus Admin).`,
+    });
+  };
+
+  const handleDeleteKurScore = (factoryCode: string) => {
+    if (!permissions.canDeleteAdminRecords) return;
+    markDummyCleared([factoryCode]);
+    setKurScores((prev) => prev.filter((k) => k.factory_code !== factoryCode));
+    setFeedback({
+      type: 'success',
+      text: `Data skor KUR pabrik ${factoryCode} dihapus (Khusus Admin).`,
+    });
+  };
+
+  const handleDeleteTooling = (assetCode: string) => {
+    if (!permissions.canDeleteAdminRecords) return;
+    markDummyCleared([assetCode]);
+    setToolingAssets((prev) => prev.filter((t) => t.asset_code !== assetCode));
+    setFeedback({
+      type: 'success',
+      text: `Registri mold ${assetCode} dihapus (Khusus Admin).`,
+    });
+  };
+
+  const handleDeleteSecurityFlag = (flagCode: string) => {
+    if (!permissions.canDeleteAdminRecords) return;
+    markDummyCleared([flagCode]);
+    setSecurityFlags((prev) => prev.filter((f) => f.flag_code !== flagCode));
+    setFeedback({
+      type: 'success',
+      text: `Log audit AML/NDA ${flagCode} dihapus (Khusus Admin).`,
+    });
+  };
+
+  const handleDeleteComplianceItem = (code: string) => {
+    if (!permissions.canDeleteAdminRecords) return;
+    markDummyCleared([code]);
+    setComplianceItems((prev) => prev.filter((c) => c.code !== code));
+    setFeedback({
+      type: 'success',
+      text: `Item kepatuhan ${code} dihapus (Khusus Admin).`,
+    });
+  };
+
+  // Staff + Admin Deletable Operational Items
+  const handleDeleteAgingAlert = (rackCode: string) => {
+    if (
+      !permissions.canDeleteAdminRecords &&
+      !(permissions.canDeleteOperationalItems && permissions.canManageStorageAging)
+    ) {
+      return;
+    }
+    markDummyCleared([rackCode]);
+    setAgingAlerts((prev) => prev.filter((a) => a.rack_code !== rackCode));
+    setFeedback({
+      type: 'success',
+      text: `Peringatan aging Rak ${rackCode} diselesaikan dan dihapus dari antrean.`,
+    });
+  };
+
+  const handleDeleteOpexLog = async (log: CorporateOpexLog) => {
+    const canStaffDeleteDraft =
+      permissions.canDeleteOperationalItems &&
+      permissions.canViewOpex &&
+      log.status === 'Diajukan';
+    if (!permissions.canDeleteAdminRecords && !canStaffDeleteDraft) {
+      setFeedback({
+        type: 'error',
+        text: 'OpEx yang sudah disetujui/dibayar hanya dapat dihapus oleh Direktur Utama (Admin).',
+      });
+      return;
+    }
+    markDummyCleared([log.opex_code]);
+    setOpexLogs((prev) => prev.filter((o) => o.opex_code !== log.opex_code));
+    await deleteCorporateOpexLogInDb(log.opex_code, isPreview);
+    setFeedback({
+      type: 'success',
+      text: `Catatan OpEx ${log.opex_code} dihapus.`,
+    });
+  };
+
+  const handleDeleteTicket = async (ticketCode: string) => {
+    if (
+      !permissions.canDeleteAdminRecords &&
+      !(permissions.canDeleteOperationalItems && permissions.canViewSupportTickets)
+    ) {
+      return;
+    }
+    markDummyCleared([ticketCode]);
+    setTickets((prev) => prev.filter((t) => t.ticket_code !== ticketCode));
+    await deleteInternalTicketInDb(ticketCode, isPreview);
+    setFeedback({
+      type: 'success',
+      text: `Tiket SLA ${ticketCode} dihapus dari antrean operasional.`,
+    });
+  };
+
+  // HRD PT Domestiq Hub Indonesia Handlers (Module 8)
+  const handleAddEmployee = async (emp: Omit<HrdEmployeeRecord, 'id'>) => {
+    if (!permissions.canManageHrd) return;
+    const record: HrdEmployeeRecord = { ...emp, id: `emp-${Date.now()}` };
+    setHrdEmployees((prev) => [record, ...prev]);
+    await upsertHrdEmployeeInDb(record, isPreview);
+    setFeedback({
+      type: 'success',
+      text: `Karyawan internal ${record.full_name} (${record.employee_code}) berhasil ditambahkan ke HRD PT DHID.`,
+    });
+  };
+
+  const handleUpdateEmployeeStatus = async (
+    employeeCode: string,
+    status: HrdEmployeeRecord['status']
+  ) => {
+    if (!permissions.canManageHrd) return;
+    let updated: HrdEmployeeRecord | undefined;
+    setHrdEmployees((prev) =>
+      prev.map((e) => {
+        if (e.employee_code !== employeeCode) return e;
+        updated = { ...e, status };
+        return updated;
+      })
+    );
+    if (updated) {
+      await upsertHrdEmployeeInDb(updated, isPreview);
+    }
+    setFeedback({
+      type: 'success',
+      text: `Status kontrak karyawan ${employeeCode} diubah menjadi "${status}".`,
+    });
+  };
+
+  const handleDeleteEmployee = async (employeeCode: string) => {
+    if (!permissions.canDeleteAdminRecords) return;
+    markDummyCleared([employeeCode]);
+    setHrdEmployees((prev) =>
+      prev.filter((e) => e.employee_code !== employeeCode)
+    );
+    await deleteHrdEmployeeInDb(employeeCode, isPreview);
+    setFeedback({
+      type: 'success',
+      text: `Data induk karyawan ${employeeCode} dihapus permanen (Khusus Admin).`,
+    });
+  };
+
+  const handleAddLeaveRequest = async (leave: Omit<HrdLeaveRequest, 'id'>) => {
+    if (!permissions.canManageHrd) return;
+    const record: HrdLeaveRequest = { ...leave, id: `lve-${Date.now()}` };
+    setHrdLeaves((prev) => [record, ...prev]);
+    await upsertHrdLeaveInDb(record, isPreview);
+    setFeedback({
+      type: 'success',
+      text: `Pengajuan ${record.leave_type} untuk ${record.employee_name} dicatat (${record.leave_code}).`,
+    });
+  };
+
+  const handleDecideLeave = async (
+    leaveCode: string,
+    decision: 'Disetujui' | 'Ditolak'
+  ) => {
+    if (!permissions.canManageHrd) return;
+    let updated: HrdLeaveRequest | undefined;
+    setHrdLeaves((prev) =>
+      prev.map((l) => {
+        if (l.leave_code !== leaveCode) return l;
+        updated = { ...l, status: decision };
+        return updated;
+      })
+    );
+    if (updated) {
+      await upsertHrdLeaveInDb(updated, isPreview);
+    }
+    setFeedback({
+      type: 'success',
+      text: `Pengajuan cuti/lembur ${leaveCode} ditandai "${decision}".`,
+    });
+  };
+
+  const handleDeleteLeave = async (leaveCode: string) => {
+    if (!permissions.canDeleteAdminRecords && !permissions.canDeleteOperationalItems) {
+      return;
+    }
+    markDummyCleared([leaveCode]);
+    setHrdLeaves((prev) => prev.filter((l) => l.leave_code !== leaveCode));
+    await deleteHrdLeaveInDb(leaveCode, isPreview);
+    setFeedback({
+      type: 'success',
+      text: `Pengajuan cuti/lembur ${leaveCode} dihapus.`,
+    });
+  };
+
+  const handleAddCandidate = async (
+    cand: Omit<HrdRecruitmentCandidate, 'id'>
+  ) => {
+    if (!permissions.canManageHrd) return;
+    const record: HrdRecruitmentCandidate = { ...cand, id: `rec-${Date.now()}` };
+    setHrdCandidates((prev) => [record, ...prev]);
+    await upsertHrdCandidateInDb(record, isPreview);
+    setFeedback({
+      type: 'success',
+      text: `Kandidat internal ${record.full_name} (${record.candidate_code}) ditambahkan ke pipeline rekrutmen.`,
+    });
+  };
+
+  const handleAdvanceCandidateStage = async (
+    candidateCode: string,
+    stage: HrdRecruitmentCandidate['stage']
+  ) => {
+    if (!permissions.canManageHrd) return;
+    let updated: HrdRecruitmentCandidate | undefined;
+    setHrdCandidates((prev) =>
+      prev.map((c) => {
+        if (c.candidate_code !== candidateCode) return c;
+        updated = { ...c, stage };
+        return updated;
+      })
+    );
+    if (updated) {
+      await upsertHrdCandidateInDb(updated, isPreview);
+    }
+    setFeedback({
+      type: 'success',
+      text: `Tahap rekrutmen ${candidateCode} diperbarui menjadi "${stage}".`,
+    });
+  };
+
+  const handleDeleteCandidate = async (candidateCode: string) => {
+    if (!permissions.canDeleteAdminRecords && !permissions.canDeleteOperationalItems) {
+      return;
+    }
+    markDummyCleared([candidateCode]);
+    setHrdCandidates((prev) =>
+      prev.filter((c) => c.candidate_code !== candidateCode)
+    );
+    await deleteHrdCandidateInDb(candidateCode, isPreview);
+    setFeedback({
+      type: 'success',
+      text: `Kandidat rekrutmen ${candidateCode} dihapus dari pipeline.`,
+    });
+  };
+
+  const handleRunMonthlyPayroll = async () => {
+    if (!permissions.canManageHrd) return;
+    const summary = summarizeHrdPayroll(hrdEmployees);
+    if (summary.totalMonthlyPayrollIdr <= 0) {
+      setFeedback({
+        type: 'error',
+        text: 'Tidak ada karyawan aktif untuk digenerate ke rekap payroll.',
+      });
+      return;
+    }
+
+    const ceilingCheck = evaluateCeilingApproval(
+      summary.totalMonthlyPayrollIdr,
+      accountingPolicy
+    );
+    const opexCode = `OPX-PAY-${String(Math.floor(1000 + Math.random() * 8999))}`;
+    const today = new Date().toISOString().slice(0, 10);
+
+    const payrollOpex: CorporateOpexLog = {
+      id: `opx-${Date.now()}`,
+      opex_code: opexCode,
+      category: 'Gaji Staf',
+      description: `Rekap Payroll Bulanan Otomatis HRD (${summary.activeHeadcount} staf aktif)`,
+      amount_idr: summary.totalMonthlyPayrollIdr,
+      incurred_date: today,
+      approved_by: ceilingCheck.requiresApproval
+        ? 'Menunggu Approval Limit'
+        : 'Sistem Otomatis HRD',
+      status: ceilingCheck.requiresApproval ? 'Diajukan' : 'Disetujui',
+      approval_status: ceilingCheck.status,
+    };
+
+    const payrollJournal = recomputeJournalWithSettings(
+      {
+        id: `jrn-${Date.now()}`,
+        journal_code: `JRN-PAY-${opexCode.slice(-4)}`,
+        created_at: new Date().toISOString(),
+        source_event: 'Payroll HRD Internal',
+        reference_code: opexCode,
+        brand_or_subject: `Payroll Internal PT DHID (${summary.activeHeadcount} Staf)`,
+        debit_account: '5201 · Beban Gaji, Tunjangan & BPJS PT DHID',
+        credit_account: '1102 · Kas Operasional PT DHID (Non-Escrow)',
+        gross_amount_idr: summary.totalMonthlyPayrollIdr,
+        recognized_revenue_idr: 0,
+        escrow_liability_idr: 0,
+        tax_payable_idr: 0,
+        approval_status: ceilingCheck.status,
+        approved_by: ceilingCheck.requiresApproval
+          ? undefined
+          : 'Sistem Otomatis HRD',
+        note: ceilingCheck.requiresApproval
+          ? `Payroll ${formatIdr(summary.totalMonthlyPayrollIdr)} mencapai ${ceilingCheck.ratioPct}% batas approval.`
+          : 'Rekap payroll otomatis disetujui & tercatat ke Buku Besar.',
+      },
+      accountingPolicy
+    );
+
+    setOpexLogs((prev) => [payrollOpex, ...prev]);
+    setAutomatedJournals((prev) => [payrollJournal, ...prev]);
+    await Promise.all([
+      createCorporateOpexLogInDb(
+        {
+          opex_code: payrollOpex.opex_code,
+          category: payrollOpex.category,
+          description: payrollOpex.description,
+          amount_idr: payrollOpex.amount_idr,
+          incurred_date: payrollOpex.incurred_date,
+          approved_by: payrollOpex.approved_by,
+          status: payrollOpex.status,
+        },
+        isPreview
+      ),
+      upsertAutomatedJournalInDb(payrollJournal, isPreview),
+    ]);
+
+    setFeedback({
+      type: 'success',
+      text: ceilingCheck.requiresApproval
+        ? `Payroll otomatis ${opexCode} (${formatIdr(summary.totalMonthlyPayrollIdr)}) diposting ke Finance & Buku Besar — ditandai PERLU APPROVAL karena mendekati batas atas.`
+        : `Payroll otomatis ${opexCode} (${formatIdr(summary.totalMonthlyPayrollIdr)}) langsung diposting & disetujui otomatis.`,
+    });
+  };
+
+  // Wipe 100% of dummy / seeded simulation records (Admin Only)
+  const handleClearAllDummyData = () => {
+    if (!permissions.canDeleteAdminRecords) return;
+    const allDummyIds = [
+      ...INITIAL_PPMSE_LEDGER.map((r) => r.ledger_code),
+      ...INITIAL_PARTNER_QUEUE.map((p) => p.id),
+      ...INITIAL_ORDER_INTERVENTIONS.flatMap((o) => [o.order_code, o.spk_code]),
+      ...INITIAL_INVESTOR_COMMITMENTS.map((c) => c.id),
+      ...INITIAL_KUR_SCORES.map((k) => k.factory_code),
+      ...INITIAL_TOOLING_ASSETS.map((t) => t.asset_code),
+      ...INITIAL_AGING_ALERTS.map((a) => a.rack_code),
+      ...INITIAL_SECURITY_FLAGS.map((f) => f.flag_code),
+      ...INITIAL_AUTOMATED_JOURNALS.map((j) => j.journal_code),
+      ...INITIAL_INTERNAL_STAFF.filter(
+        (s) => s.role !== 'super_admin' && s.email !== profile.email
+      ).map((s) => s.id),
+      ...INITIAL_CORPORATE_OPEX_LOGS.map((o) => o.opex_code),
+      ...INITIAL_INTERNAL_TICKETS.map((t) => t.ticket_code),
+      ...INITIAL_CORPORATE_COMPLIANCE.map((c) => c.code),
+      ...INITIAL_HRD_EMPLOYEES.map((e) => e.employee_code),
+      ...INITIAL_HRD_LEAVES.map((l) => l.leave_code),
+      ...INITIAL_HRD_CANDIDATES.map((c) => c.candidate_code),
+    ];
+    const dummySet = new Set(allDummyIds);
+    markDummyCleared(allDummyIds);
+
+    setBasePpmseLedger((prev) => prev.filter((r) => !dummySet.has(r.ledger_code)));
+    setPartners((prev) => prev.filter((p) => !dummySet.has(p.id)));
+    setOrders((prev) => prev.filter((o) => !dummySet.has(o.order_code)));
+    setCommitments((prev) => prev.filter((c) => !dummySet.has(c.id)));
+    setKurScores((prev) => prev.filter((k) => !dummySet.has(k.factory_code)));
+    setToolingAssets((prev) => prev.filter((t) => !dummySet.has(t.asset_code)));
+    setAgingAlerts((prev) => prev.filter((a) => !dummySet.has(a.rack_code)));
+    setSecurityFlags((prev) => prev.filter((f) => !dummySet.has(f.flag_code)));
+    setAutomatedJournals((prev) =>
+      prev.filter((j) => !dummySet.has(j.journal_code))
+    );
+    setInternalStaff((prev) => prev.filter((s) => !dummySet.has(s.id)));
+    setOpexLogs((prev) => prev.filter((o) => !dummySet.has(o.opex_code)));
+    setTickets((prev) => prev.filter((t) => !dummySet.has(t.ticket_code)));
+    setComplianceItems((prev) => prev.filter((c) => !dummySet.has(c.code)));
+    setHrdEmployees((prev) =>
+      prev.filter((e) => !dummySet.has(e.employee_code))
+    );
+    setHrdLeaves((prev) => prev.filter((l) => !dummySet.has(l.leave_code)));
+    setHrdCandidates((prev) =>
+      prev.filter((c) => !dummySet.has(c.candidate_code))
+    );
+
+    setFeedback({
+      type: 'success',
+      text: '100% data simulasi/dummy dibersihkan permanen. Konsol siap digunakan untuk operasional live PT Domestiq Hub Indonesia.',
     });
   };
 
@@ -1139,6 +2054,15 @@ export function DirectorCommandCenter({
         ? String(openTicketCount)
         : undefined,
       icon: permissions.role === 'ops_support' ? Headphones : Receipt,
+    },
+    {
+      key: 'hrd_ops',
+      label: 'HRD & Karyawan Internal',
+      badge:
+        hrdLeaves.filter((l) => l.status === 'Menunggu HRD').length > 0
+          ? String(hrdLeaves.filter((l) => l.status === 'Menunggu HRD').length)
+          : undefined,
+      icon: UserCog,
     },
   ];
 
@@ -1334,6 +2258,17 @@ export function DirectorCommandCenter({
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap shrink-0">
+            {permissions.canDeleteAdminRecords && (
+              <button
+                type="button"
+                onClick={handleClearAllDummyData}
+                className="px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Bersihkan 100% Data Simulasi</span>
+              </button>
+            )}
+
             <button
               type="button"
               disabled={syncingDb}
@@ -2047,13 +2982,18 @@ export function DirectorCommandCenter({
                         <th className="py-3 px-4 whitespace-nowrap">
                           Status Settlement
                         </th>
+                        {permissions.canDeleteAdminRecords && (
+                          <th className="py-3 px-4 text-right whitespace-nowrap">
+                            Kontrol Admin
+                          </th>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 text-xs">
                       {filteredLedgerRows.length === 0 ? (
                         <tr>
                           <td
-                            colSpan={7}
+                            colSpan={permissions.canDeleteAdminRecords ? 8 : 7}
                             className="py-8 px-4 text-center text-slate-500"
                           >
                             Tidak ada entri buku besar yang cocok dengan filter
@@ -2061,58 +3001,96 @@ export function DirectorCommandCenter({
                           </td>
                         </tr>
                       ) : (
-                        filteredLedgerRows.map((row) => (
-                          <tr key={row.ledger_code} className="hover:bg-slate-50/70">
-                            <td className="py-3.5 px-4 whitespace-nowrap">
-                              <p className="font-mono-tabular font-bold text-[#0F172A]">
-                                {row.order_code}
-                              </p>
-                              <p className="text-slate-500">{row.brand_name}</p>
-                            </td>
-                            <td className="py-3.5 px-4 text-slate-700">
-                              {row.category_label}
-                            </td>
-                            <td className="py-3.5 px-4 text-right font-mono-tabular font-semibold text-[#0F172A] whitespace-nowrap">
-                              {formatCurrencyAmount(row.gmv_idr, currency)}
-                            </td>
-                            <td className="py-3.5 px-4 text-right font-mono-tabular text-amber-700 whitespace-nowrap">
-                              {formatCurrencyAmount(
-                                row.escrow_pass_through_idr,
-                                currency
+                        filteredLedgerRows.map((row) => {
+                          const isBaseEntry = basePpmseLedger.some(
+                            (b) => b.ledger_code === row.ledger_code
+                          );
+                          return (
+                            <tr key={row.ledger_code} className="hover:bg-slate-50/70">
+                              <td className="py-3.5 px-4 whitespace-nowrap">
+                                <p className="font-mono-tabular font-bold text-[#0F172A]">
+                                  {row.order_code}
+                                </p>
+                                <p className="text-slate-500">{row.brand_name}</p>
+                              </td>
+                              <td className="py-3.5 px-4 text-slate-700">
+                                {row.category_label}
+                              </td>
+                              <td className="py-3.5 px-4 text-right font-mono-tabular font-semibold text-[#0F172A] whitespace-nowrap">
+                                {formatCurrencyAmount(row.gmv_idr, currency)}
+                              </td>
+                              <td className="py-3.5 px-4 text-right font-mono-tabular text-amber-700 whitespace-nowrap">
+                                {formatCurrencyAmount(
+                                  row.escrow_pass_through_idr,
+                                  currency
+                                )}
+                              </td>
+                              <td className="py-3.5 px-4 text-right font-mono-tabular font-bold text-[#059669] whitespace-nowrap">
+                                {formatCurrencyAmount(
+                                  row.net_platform_revenue_idr,
+                                  currency
+                                )}
+                              </td>
+                              <td className="py-3.5 px-4 text-right font-mono-tabular text-slate-600 whitespace-nowrap">
+                                {formatCurrencyAmount(
+                                  row.ppmse_tax_estimate_idr,
+                                  currency
+                                )}
+                              </td>
+                              <td className="py-3.5 px-4 whitespace-nowrap">
+                                <span
+                                  className={`font-semibold ${
+                                    row.settlement_state === 'Selesai'
+                                      ? 'text-[#059669]'
+                                      : row.settlement_state === 'Escrow Terkunci'
+                                      ? 'text-red-700'
+                                      : 'text-amber-700'
+                                  }`}
+                                >
+                                  {row.settlement_state}
+                                </span>
+                              </td>
+                              {permissions.canDeleteAdminRecords && (
+                                <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                                  {isBaseEntry ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleDeleteBaseLedgerEntry(row.ledger_code)
+                                      }
+                                      className="px-2.5 py-1 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                                    >
+                                      <Trash2 className="w-3 h-3" aria-hidden="true" />
+                                      <span>Hapus</span>
+                                    </button>
+                                  ) : (
+                                    <span className="text-[11px] font-mono-tabular text-slate-400">
+                                      Sync Order
+                                    </span>
+                                  )}
+                                </td>
                               )}
-                            </td>
-                            <td className="py-3.5 px-4 text-right font-mono-tabular font-bold text-[#059669] whitespace-nowrap">
-                              {formatCurrencyAmount(
-                                row.net_platform_revenue_idr,
-                                currency
-                              )}
-                            </td>
-                            <td className="py-3.5 px-4 text-right font-mono-tabular text-slate-600 whitespace-nowrap">
-                              {formatCurrencyAmount(
-                                row.ppmse_tax_estimate_idr,
-                                currency
-                              )}
-                            </td>
-                            <td className="py-3.5 px-4 whitespace-nowrap">
-                              <span
-                                className={`font-semibold ${
-                                  row.settlement_state === 'Selesai'
-                                    ? 'text-[#059669]'
-                                    : row.settlement_state === 'Escrow Terkunci'
-                                    ? 'text-red-700'
-                                    : 'text-amber-700'
-                                }`}
-                              >
-                                {row.settlement_state}
-                              </span>
-                            </td>
-                          </tr>
-                        ))
+                            </tr>
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
                 </div>
               </div>
+
+              <AccountingAutomationSection
+                settings={accountingPolicy}
+                journals={syncedAutomatedJournals}
+                currency={currency}
+                canEditPolicy={permissions.canManageAccountingPolicy}
+                canApproveNearCeiling={permissions.canApproveNearCeiling}
+                canDeleteAdminRecords={permissions.canDeleteAdminRecords}
+                onSavePolicy={handleSaveAccountingPolicy}
+                onApproveOrRejectJournal={handleApproveOrRejectJournal}
+                onCreateManualJournal={handleCreateManualJournal}
+                onDeleteJournal={handleDeleteJournal}
+              />
             </div>
           )}
 
@@ -2532,6 +3510,19 @@ export function DirectorCommandCenter({
                               <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
                               <span>Tolak</span>
                             </button>
+
+                            {permissions.canDeleteAdminRecords && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleDeletePartnerProfile(partner)
+                                }
+                                className="px-3 py-2 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Hapus</span>
+                              </button>
+                            )}
                           </div>
                         </div>
 
@@ -2742,6 +3733,18 @@ export function DirectorCommandCenter({
                                 />
                               ))}
                             </div>
+                            {permissions.canDeleteAdminRecords && (
+                              <div className="mt-2 flex justify-end">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteOrder(ord)}
+                                  className="px-2.5 py-1 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                                >
+                                  <Trash2 className="w-3 h-3" aria-hidden="true" />
+                                  <span>Hapus Order</span>
+                                </button>
+                              </div>
+                            )}
                           </div>
                         </div>
 
@@ -3024,7 +4027,7 @@ export function DirectorCommandCenter({
                             Status: {alert.action_taken ?? 'Menunggu Tindakan'}
                           </p>
                         </div>
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
                           <button
                             type="button"
                             onClick={() =>
@@ -3049,6 +4052,17 @@ export function DirectorCommandCenter({
                           >
                             Jadwalkan Retur
                           </button>
+                          {(permissions.canDeleteAdminRecords ||
+                            permissions.canDeleteOperationalItems) && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteAgingAlert(alert.rack_code)}
+                              className="px-2.5 py-1.5 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                            >
+                              <Trash2 className="w-3 h-3" aria-hidden="true" />
+                              <span>Hapus</span>
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -3094,6 +4108,11 @@ export function DirectorCommandCenter({
                         <th className="py-3 px-4 text-right whitespace-nowrap">
                           Nominal Komitmen
                         </th>
+                        {permissions.canDeleteAdminRecords && (
+                          <th className="py-3 px-4 text-right whitespace-nowrap">
+                            Kontrol Admin
+                          </th>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 text-xs">
@@ -3114,6 +4133,18 @@ export function DirectorCommandCenter({
                           <td className="py-3 px-4 text-right font-mono-tabular font-bold text-[#059669] whitespace-nowrap">
                             {formatCurrencyAmount(cmt.amount_idr, currency)}
                           </td>
+                          {permissions.canDeleteAdminRecords && (
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteCommitment(cmt)}
+                                className="px-2.5 py-1 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                              >
+                                <Trash2 className="w-3 h-3" aria-hidden="true" />
+                                <span>Hapus</span>
+                              </button>
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -3139,23 +4170,35 @@ export function DirectorCommandCenter({
                           <span className="font-mono-tabular font-bold text-[#0F172A]">
                             {mold.asset_code}
                           </span>
-                          <select
-                            aria-label={`Status mold ${mold.asset_code}`}
-                            value={mold.status}
-                            onChange={(e) =>
-                              handleToolingStatusChange(
-                                mold.asset_code,
-                                e.target.value as CoOwnedToolingAsset['status']
-                              )
-                            }
-                            className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-[#059669] focus:outline-none focus:border-[#059669]"
-                          >
-                            <option value="Aktif Produksi">Aktif Produksi</option>
-                            <option value="Tersimpan di Vault Hub">
-                              Tersimpan di Vault Hub
-                            </option>
-                            <option value="Audit Fisik">Audit Fisik</option>
-                          </select>
+                          <div className="flex items-center gap-2">
+                            <select
+                              aria-label={`Status mold ${mold.asset_code}`}
+                              value={mold.status}
+                              onChange={(e) =>
+                                handleToolingStatusChange(
+                                  mold.asset_code,
+                                  e.target.value as CoOwnedToolingAsset['status']
+                                )
+                              }
+                              className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-[#059669] focus:outline-none focus:border-[#059669]"
+                            >
+                              <option value="Aktif Produksi">Aktif Produksi</option>
+                              <option value="Tersimpan di Vault Hub">
+                                Tersimpan di Vault Hub
+                              </option>
+                              <option value="Audit Fisik">Audit Fisik</option>
+                            </select>
+                            {permissions.canDeleteAdminRecords && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteTooling(mold.asset_code)}
+                                aria-label={`Hapus mold ${mold.asset_code}`}
+                                className="p-1.5 rounded-lg border border-red-200 text-red-700 hover:bg-red-50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
                         </div>
                         <p className="font-semibold text-[#0F172A]">
                           {mold.mold_name}
@@ -3203,7 +4246,7 @@ export function DirectorCommandCenter({
                           </p>
                         </div>
 
-                        <div className="flex items-center gap-3 shrink-0">
+                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
                           <p className="font-mono-tabular text-base font-bold text-[#0F172A]">
                             {fac.kur_score} / 900
                           </p>
@@ -3226,6 +4269,18 @@ export function DirectorCommandCenter({
                           >
                             Audit
                           </button>
+                          {permissions.canDeleteAdminRecords && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleDeleteKurScore(fac.factory_code)
+                              }
+                              aria-label={`Hapus skor KUR ${fac.factory_code}`}
+                              className="p-1.5 rounded-lg border border-red-200 text-red-700 hover:bg-red-50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -3276,17 +4331,31 @@ export function DirectorCommandCenter({
                           <p className="text-slate-600">{flag.detail}</p>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => handleToggleSecurityFlag(flag.flag_code)}
-                          className={`px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                            flag.resolved
-                              ? 'bg-emerald-50 text-[#059669] border border-emerald-200 hover:bg-emerald-100'
-                              : 'bg-[#09090B] hover:bg-zinc-800 text-white'
-                          }`}
-                        >
-                          {flag.resolved ? 'Audit Selesai' : 'Tandai Selesai'}
-                        </button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleSecurityFlag(flag.flag_code)}
+                            className={`px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                              flag.resolved
+                                ? 'bg-emerald-50 text-[#059669] border border-emerald-200 hover:bg-emerald-100'
+                                : 'bg-[#09090B] hover:bg-zinc-800 text-white'
+                            }`}
+                          >
+                            {flag.resolved ? 'Audit Selesai' : 'Tandai Selesai'}
+                          </button>
+                          {permissions.canDeleteAdminRecords && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleDeleteSecurityFlag(flag.flag_code)
+                              }
+                              aria-label={`Hapus flag ${flag.flag_code}`}
+                              className="p-2 rounded-lg border border-red-200 text-red-700 hover:bg-red-50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -3331,7 +4400,7 @@ export function DirectorCommandCenter({
                             Status: {alert.action_taken ?? 'Menunggu Tindakan'}
                           </p>
                         </div>
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
                           <button
                             type="button"
                             onClick={() =>
@@ -3356,6 +4425,17 @@ export function DirectorCommandCenter({
                           >
                             Jadwalkan Retur
                           </button>
+                          {(permissions.canDeleteAdminRecords ||
+                            permissions.canDeleteOperationalItems) && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteAgingAlert(alert.rack_code)}
+                              className="px-2.5 py-1.5 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                            >
+                              <Trash2 className="w-3 h-3" aria-hidden="true" />
+                              <span>Hapus</span>
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -3404,17 +4484,31 @@ export function DirectorCommandCenter({
                           <p className="text-slate-600">{flag.detail}</p>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => handleToggleSecurityFlag(flag.flag_code)}
-                          className={`px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                            flag.resolved
-                              ? 'bg-emerald-50 text-[#059669] border border-emerald-200 hover:bg-emerald-100'
-                              : 'bg-[#09090B] hover:bg-zinc-800 text-white'
-                          }`}
-                        >
-                          {flag.resolved ? 'Audit Selesai' : 'Tandai Selesai'}
-                        </button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleSecurityFlag(flag.flag_code)}
+                            className={`px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                              flag.resolved
+                                ? 'bg-emerald-50 text-[#059669] border border-emerald-200 hover:bg-emerald-100'
+                                : 'bg-[#09090B] hover:bg-zinc-800 text-white'
+                            }`}
+                          >
+                            {flag.resolved ? 'Audit Selesai' : 'Tandai Selesai'}
+                          </button>
+                          {permissions.canDeleteAdminRecords && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleDeleteSecurityFlag(flag.flag_code)
+                              }
+                              aria-label={`Hapus flag ${flag.flag_code}`}
+                              className="p-2 rounded-lg border border-red-200 text-red-700 hover:bg-red-50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -3433,11 +4527,64 @@ export function DirectorCommandCenter({
                   Manajemen Tim &amp; Divisi Internal (Staff &amp; Department Access)
                 </h2>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Undang dan atur hak akses staf korporat PT Domestiq Hub Indonesia
-                  dengan pemisahan otoritas ketat (RBAC) agar rahasia Rate Card &amp;
-                  dana Escrow tetap terlindungi.
+                  Undang, edit email/jabatan staf, dan atur domain korporat resmi
+                  PT Domestiq Hub Indonesia dengan pemisahan otoritas RBAC ketat.
                 </p>
               </div>
+
+              {/* Editable Corporate Email Domain Allowlist */}
+              <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-[#0F172A]">
+                      Domain Email Korporat Diizinkan (Editable)
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Tambah atau hapus domain seperti @domestiqhub.com, @domestiqhub.id, atau * untuk mengizinkan domain perusahaan mitra internal.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {accountingPolicy.allowed_corporate_domains.map((domain) => (
+                    <div
+                      key={domain}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 border border-slate-200 text-xs font-mono-tabular font-semibold text-[#0F172A]"
+                    >
+                      <span>{domain === '*' ? '* (Semua Domain)' : `@${domain}`}</span>
+                      <button
+                        type="button"
+                        aria-label={`Hapus domain ${domain}`}
+                        onClick={() => void handleRemoveCorporateDomain(domain)}
+                        className="text-slate-500 hover:text-red-600 ml-1"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <form
+                  onSubmit={(e) => void handleAddCorporateDomain(e)}
+                  className="flex flex-wrap items-center gap-2 pt-1"
+                >
+                  <input
+                    type="text"
+                    value={newDomainInput}
+                    onChange={(e) => setNewDomainInput(e.target.value)}
+                    placeholder="Tambah domain (mis. domestiqhub.co.id atau *)"
+                    aria-label="Tambah domain email korporat"
+                    className="w-72 px-3 py-2 text-xs font-mono-tabular rounded-lg border border-slate-300 bg-white focus:outline-none focus:border-[#059669]"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3.5 py-2 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-amber-300 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Tambah Domain</span>
+                  </button>
+                </form>
+              </section>
 
               {/* Invite / Assign Staff Form */}
               <form
@@ -3447,7 +4594,11 @@ export function DirectorCommandCenter({
                 <div className="flex items-center gap-2">
                   <UserPlus className="w-4 h-4 text-[#059669]" aria-hidden="true" />
                   <h3 className="text-sm font-bold text-[#0F172A]">
-                    Undang atau Tetapkan Peran Staf (@domestiqhub.id)
+                    Undang atau Tetapkan Peran Staf (
+                    {accountingPolicy.allowed_corporate_domains
+                      .map((d) => (d === '*' ? 'Semua Domain' : `@${d}`))
+                      .join(' / ')}
+                    )
                   </h3>
                 </div>
 
@@ -3464,7 +4615,11 @@ export function DirectorCommandCenter({
                       type="email"
                       value={staffEmailInput}
                       onChange={(e) => setStaffEmailInput(e.target.value)}
-                      placeholder="nama@domestiqhub.id"
+                      placeholder={`nama@${
+                        accountingPolicy.allowed_corporate_domains[0] === '*'
+                          ? 'domestiqhub.com'
+                          : accountingPolicy.allowed_corporate_domains[0] ?? 'domestiqhub.com'
+                      }`}
                       className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:border-[#059669]"
                     />
                   </div>
@@ -3533,8 +4688,8 @@ export function DirectorCommandCenter({
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <p className="text-[11px] text-slate-500">
-                    Saat staf mendaftar/login pertama kali dengan email @domestiqhub.id
-                    terdaftar, trigger Supabase otomatis menetapkan peran divisi ini.
+                    Saat staf mendaftar/login pertama kali dengan email yang diizinkan,
+                    trigger Supabase otomatis menetapkan peran divisi ini.
                   </p>
                   <button
                     type="submit"
@@ -3546,7 +4701,7 @@ export function DirectorCommandCenter({
                 </div>
               </form>
 
-              {/* Staff Directory Table */}
+              {/* Staff Directory Table with Inline Edit & Admin Delete */}
               <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
                 <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-bold text-[#0F172A]">
@@ -3569,65 +4724,183 @@ export function DirectorCommandCenter({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 text-xs">
-                      {internalStaff.map((member) => (
-                        <tr key={member.id} className="hover:bg-slate-50/70">
-                          <td className="py-3.5 px-4 whitespace-nowrap">
-                            <p className="font-bold text-[#0F172A]">
-                              {member.full_name}
-                            </p>
-                            <p className="text-slate-500 font-mono-tabular">
-                              {member.email}
-                            </p>
-                          </td>
-                          <td className="py-3.5 px-4 whitespace-nowrap">
-                            <p className="font-semibold text-[#0F172A]">
-                              {INTERNAL_ROLE_LABELS[member.role]}
-                            </p>
-                            <p className="text-[11px] font-mono-tabular text-slate-500">
-                              {member.role}
-                            </p>
-                          </td>
-                          <td className="py-3.5 px-4 text-slate-700">
-                            {member.department_title}
-                          </td>
-                          <td className="py-3.5 px-4 whitespace-nowrap">
-                            <span
-                              className={`font-semibold ${
-                                !member.is_staff_active
-                                  ? 'text-red-700'
-                                  : member.invite_status === 'Menunggu Login Pertama'
-                                  ? 'text-amber-700'
-                                  : 'text-[#059669]'
-                              }`}
-                            >
-                              {!member.is_staff_active
-                                ? 'Suspended'
-                                : member.invite_status ?? 'Aktif'}
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                            {member.role === 'super_admin' ? (
-                              <span className="text-[11px] font-semibold text-amber-700">
-                                Otoritas Direktur Utama
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => void handleToggleStaffActive(member)}
-                                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
-                                  member.is_staff_active
-                                    ? 'border-red-200 text-red-700 hover:bg-red-50'
-                                    : 'border-emerald-200 bg-emerald-50 text-[#059669] hover:bg-emerald-100'
+                      {internalStaff.map((member) => {
+                        const isEditing = editingStaffId === member.id && editStaffDraft;
+                        const isSelfSuperAdmin =
+                          member.role === 'super_admin' && member.email === profile.email;
+
+                        if (isEditing && editStaffDraft) {
+                          return (
+                            <tr key={member.id} className="bg-amber-50/40">
+                              <td className="py-3 px-4 space-y-1.5">
+                                <input
+                                  type="text"
+                                  aria-label={`Edit nama ${member.full_name}`}
+                                  value={editStaffDraft.full_name}
+                                  onChange={(e) =>
+                                    setEditStaffDraft((prev) =>
+                                      prev ? { ...prev, full_name: e.target.value } : prev
+                                    )
+                                  }
+                                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs"
+                                />
+                                <input
+                                  type="email"
+                                  aria-label={`Edit email ${member.email}`}
+                                  value={editStaffDraft.email}
+                                  onChange={(e) =>
+                                    setEditStaffDraft((prev) =>
+                                      prev ? { ...prev, email: e.target.value } : prev
+                                    )
+                                  }
+                                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white font-mono-tabular text-xs"
+                                />
+                              </td>
+                              <td className="py-3 px-4">
+                                <select
+                                  aria-label={`Edit peran ${member.full_name}`}
+                                  disabled={isSelfSuperAdmin}
+                                  value={editStaffDraft.role}
+                                  onChange={(e) =>
+                                    setEditStaffDraft((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            role: e.target.value as InternalStaffRole,
+                                          }
+                                        : prev
+                                    )
+                                  }
+                                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs disabled:opacity-60"
+                                >
+                                  <option value="super_admin">Direktur Utama (super_admin)</option>
+                                  {STAFF_INVITE_ROLES.map((r) => (
+                                    <option key={r} value={r}>
+                                      {INTERNAL_ROLE_LABELS[r]} ({r})
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="py-3 px-4">
+                                <input
+                                  type="text"
+                                  aria-label={`Edit divisi ${member.full_name}`}
+                                  value={editStaffDraft.department_title}
+                                  onChange={(e) =>
+                                    setEditStaffDraft((prev) =>
+                                      prev
+                                        ? { ...prev, department_title: e.target.value }
+                                        : prev
+                                    )
+                                  }
+                                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs"
+                                />
+                              </td>
+                              <td className="py-3 px-4 text-amber-700 font-semibold whitespace-nowrap">
+                                Sedang Diedit
+                              </td>
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleSaveStaffEdit(member)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-[#059669] hover:bg-[#047857] text-white font-semibold inline-flex items-center gap-1"
+                                  >
+                                    <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                                    <span>Simpan</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingStaffId(null);
+                                      setEditStaffDraft(null);
+                                    }}
+                                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold"
+                                  >
+                                    Batal
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        }
+
+                        return (
+                          <tr key={member.id} className="hover:bg-slate-50/70">
+                            <td className="py-3.5 px-4 whitespace-nowrap">
+                              <p className="font-bold text-[#0F172A]">
+                                {member.full_name}
+                              </p>
+                              <p className="text-slate-500 font-mono-tabular">
+                                {member.email}
+                              </p>
+                            </td>
+                            <td className="py-3.5 px-4 whitespace-nowrap">
+                              <p className="font-semibold text-[#0F172A]">
+                                {INTERNAL_ROLE_LABELS[member.role]}
+                              </p>
+                              <p className="text-[11px] font-mono-tabular text-slate-500">
+                                {member.role}
+                              </p>
+                            </td>
+                            <td className="py-3.5 px-4 text-slate-700">
+                              {member.department_title}
+                            </td>
+                            <td className="py-3.5 px-4 whitespace-nowrap">
+                              <span
+                                className={`font-semibold ${
+                                  !member.is_staff_active
+                                    ? 'text-red-700'
+                                    : member.invite_status === 'Menunggu Login Pertama'
+                                    ? 'text-amber-700'
+                                    : 'text-[#059669]'
                                 }`}
                               >
-                                {member.is_staff_active
-                                  ? 'Tangguhkan (Suspend)'
-                                  : 'Aktifkan Kembali'}
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                                {!member.is_staff_active
+                                  ? 'Suspended'
+                                  : member.invite_status ?? 'Aktif'}
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditStaff(member)}
+                                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold inline-flex items-center gap-1"
+                                >
+                                  <Edit3 className="w-3 h-3" aria-hidden="true" />
+                                  <span>Edit</span>
+                                </button>
+                                {!isSelfSuperAdmin && member.role !== 'super_admin' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleToggleStaffActive(member)}
+                                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+                                        member.is_staff_active
+                                          ? 'border-amber-200 text-amber-800 hover:bg-amber-50'
+                                          : 'border-emerald-200 bg-emerald-50 text-[#059669] hover:bg-emerald-100'
+                                      }`}
+                                    >
+                                      {member.is_staff_active ? 'Suspend' : 'Aktifkan'}
+                                    </button>
+                                    {permissions.canDeleteAdminRecords && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleDeleteStaffMember(member)}
+                                        aria-label={`Hapus staf ${member.full_name}`}
+                                        className="p-1.5 rounded-lg border border-red-200 text-red-700 hover:bg-red-50"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -3638,12 +4911,12 @@ export function DirectorCommandCenter({
                 <h3 className="text-sm font-bold text-[#0F172A]">
                   Matriks Pemisahan Kewenangan RBAC Internal
                 </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
                   <div className="p-3.5 rounded-lg bg-[#F8FAFC] border border-slate-200 space-y-1">
                     <p className="font-bold text-[#0F172A]">ops_dispatch</p>
                     <p className="text-slate-600">
                       Hanya Orkestrasi SPK, Re-routing Pabrik/Hub/Logistik, dan Aging
-                      Gudang. Rate Card &amp; Ledger disembunyikan.
+                      Gudang (dapat hapus alert aging selesai).
                     </p>
                   </div>
                   <div className="p-3.5 rounded-lg bg-[#F8FAFC] border border-slate-200 space-y-1">
@@ -3656,15 +4929,22 @@ export function DirectorCommandCenter({
                   <div className="p-3.5 rounded-lg bg-[#F8FAFC] border border-slate-200 space-y-1">
                     <p className="font-bold text-[#0F172A]">ops_finance</p>
                     <p className="text-slate-600">
-                      Hanya PPMSE Escrow Ledger, Laporan PPh/PPN, dan OpEx Korporat.
-                      Tidak dapat ubah Rate Card atau alihkan pabrik.
+                      PPMSE Ledger, Pembukuan Otomatis, Setting Tarif &amp; Approval
+                      Batas Atas, OpEx (hapus draf saja).
                     </p>
                   </div>
                   <div className="p-3.5 rounded-lg bg-[#F8FAFC] border border-slate-200 space-y-1">
                     <p className="font-bold text-[#0F172A]">ops_support</p>
                     <p className="text-slate-600">
-                      Hanya Tiket Eskalasi &amp; Monitor SLA. Identitas pabrik selalu
-                      tersamar (kode DHID-FAC) &amp; data keuangan disembunyikan.
+                      Hanya Tiket Eskalasi &amp; Monitor SLA (dapat hapus tiket).
+                      Identitas pabrik tetap tersamar DHID-FAC.
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-lg bg-[#F8FAFC] border border-slate-200 space-y-1">
+                    <p className="font-bold text-[#0F172A]">ops_hrd</p>
+                    <p className="text-slate-600">
+                      Karyawan &amp; Payroll internal PT DHID, Cuti/Lembur &amp;
+                      Rekrutmen (hapus kontrak tetap Khusus Admin).
                     </p>
                   </div>
                 </div>
@@ -3838,7 +5118,7 @@ export function DirectorCommandCenter({
                                 {formatCurrencyAmount(log.amount_idr, currency)}
                               </td>
                               <td className="py-3 px-4 whitespace-nowrap">
-                                <span
+                                <p
                                   className={`font-semibold ${
                                     log.status === 'Dibayar Petty Cash'
                                       ? 'text-[#059669]'
@@ -3848,42 +5128,73 @@ export function DirectorCommandCenter({
                                   }`}
                                 >
                                   {log.status}
-                                </span>
+                                </p>
+                                {log.approval_status && (
+                                  <p className="text-[11px] font-mono-tabular text-slate-500">
+                                    {log.approval_status}
+                                  </p>
+                                )}
                               </td>
                               <td className="py-3 px-4 text-right whitespace-nowrap">
-                                {log.status === 'Diajukan' && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      void handleUpdateOpexStatus(
-                                        log.opex_code,
-                                        'Disetujui'
-                                      )
-                                    }
-                                    className="px-2.5 py-1 rounded-lg bg-[#059669] hover:bg-[#047857] text-white font-semibold"
-                                  >
-                                    Setujui
-                                  </button>
-                                )}
-                                {log.status === 'Disetujui' && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      void handleUpdateOpexStatus(
-                                        log.opex_code,
-                                        'Dibayar Petty Cash'
-                                      )
-                                    }
-                                    className="px-2.5 py-1 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-amber-300 font-semibold"
-                                  >
-                                    Bayar Petty Cash
-                                  </button>
-                                )}
-                                {log.status === 'Dibayar Petty Cash' && (
-                                  <span className="text-[11px] text-slate-500">
-                                    Oleh {log.approved_by}
-                                  </span>
-                                )}
+                                <div className="inline-flex items-center gap-1.5">
+                                  {log.status === 'Diajukan' && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleUpdateOpexStatus(
+                                          log.opex_code,
+                                          'Disetujui'
+                                        )
+                                      }
+                                      className="px-2.5 py-1 rounded-lg bg-[#059669] hover:bg-[#047857] text-white font-semibold"
+                                    >
+                                      Setujui
+                                    </button>
+                                  )}
+                                  {log.status === 'Disetujui' && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleUpdateOpexStatus(
+                                          log.opex_code,
+                                          'Dibayar Petty Cash'
+                                        )
+                                      }
+                                      className="px-2.5 py-1 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-amber-300 font-semibold"
+                                    >
+                                      Bayar Petty Cash
+                                    </button>
+                                  )}
+                                  {log.status === 'Dibayar Petty Cash' && (
+                                    <span className="text-[11px] text-slate-500">
+                                      Oleh {log.approved_by}
+                                    </span>
+                                  )}
+                                  {permissions.canDeleteAdminRecords ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeleteOpexLog(log)}
+                                      aria-label={`Hapus OpEx ${log.opex_code}`}
+                                      className="p-1.5 rounded-lg border border-red-200 text-red-700 hover:bg-red-50"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                    </button>
+                                  ) : permissions.canDeleteOperationalItems &&
+                                    log.status === 'Diajukan' ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeleteOpexLog(log)}
+                                      className="px-2 py-1 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 font-semibold inline-flex items-center gap-1"
+                                    >
+                                      <Trash2 className="w-3 h-3" aria-hidden="true" />
+                                      <span>Hapus Draf</span>
+                                    </button>
+                                  ) : (
+                                    <span className="text-[11px] text-slate-400">
+                                      Hapus Khusus Admin
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                             </tr>
                           ))}
@@ -4149,6 +5460,17 @@ export function DirectorCommandCenter({
                                   Selesaikan Tiket
                                 </button>
                               )}
+                              {(permissions.canDeleteAdminRecords ||
+                                permissions.canDeleteOperationalItems) && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteTicket(tkt.ticket_code)}
+                                  className="px-2.5 py-1.5 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                                >
+                                  <Trash2 className="w-3 h-3" aria-hidden="true" />
+                                  <span>Hapus</span>
+                                </button>
+                              )}
                             </div>
                           </div>
                         );
@@ -4212,6 +5534,16 @@ export function DirectorCommandCenter({
                               ? 'Buka Ulang'
                               : 'Tandai Patuh'}
                           </button>
+                          {permissions.canDeleteAdminRecords && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteComplianceItem(cmp.code)}
+                              aria-label={`Hapus kepatuhan ${cmp.code}`}
+                              className="p-1.5 rounded-lg border border-red-200 text-red-700 hover:bg-red-50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -4219,6 +5551,29 @@ export function DirectorCommandCenter({
                 </section>
               )}
             </div>
+          )}
+
+          {/* MODULE 8: HRD & KARYAWAN INTERNAL PT DHID (super_admin + ops_hrd) */}
+          {resolvedModule === 'hrd_ops' &&
+            permissions.canManageHrd && (
+            <HrdOpsModule
+              employees={hrdEmployees}
+              leaves={hrdLeaves}
+              candidates={hrdCandidates}
+              currency={currency}
+              canDeleteAdminRecords={permissions.canDeleteAdminRecords}
+              canDeleteOperationalItems={permissions.canDeleteOperationalItems}
+              onAddEmployee={handleAddEmployee}
+              onUpdateEmployeeStatus={handleUpdateEmployeeStatus}
+              onDeleteEmployee={handleDeleteEmployee}
+              onAddLeaveRequest={handleAddLeaveRequest}
+              onDecideLeave={handleDecideLeave}
+              onDeleteLeave={handleDeleteLeave}
+              onAddCandidate={handleAddCandidate}
+              onAdvanceCandidateStage={handleAdvanceCandidateStage}
+              onDeleteCandidate={handleDeleteCandidate}
+              onRunMonthlyPayroll={handleRunMonthlyPayroll}
+            />
           )}
         </main>
       </div>

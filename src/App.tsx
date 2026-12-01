@@ -203,7 +203,8 @@ export default function App() {
     previewRoleParam === 'ops_dispatch' ||
     previewRoleParam === 'ops_kyb' ||
     previewRoleParam === 'ops_finance' ||
-    previewRoleParam === 'ops_support';
+    previewRoleParam === 'ops_support' ||
+    previewRoleParam === 'ops_hrd';
 
   const effectiveRole: UserRole | null =
     profile?.role ?? (!session && isPreviewRole ? previewRoleParam : null);
@@ -312,6 +313,12 @@ export default function App() {
         brandName: 'PT Domestiq Hub Indonesia',
         city: 'Jakarta, Indonesia',
         deptTitle: 'Divisi Brand Success & Eskalasi SLA',
+      },
+      ops_hrd: {
+        fullName: 'Sinta Larasati, S.Psi.',
+        brandName: 'PT Domestiq Hub Indonesia',
+        city: 'Jakarta, Indonesia',
+        deptTitle: 'Divisi HRD & Sumber Daya Manusia Internal PT DHID',
       },
     };
 

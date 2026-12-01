@@ -1,8 +1,14 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type {
+  AccountingPolicySettings,
+  ApprovalGuardStatus,
+  AutomatedJournalEntry,
   CorporateOpexLog,
   DirectorOrderIntervention,
   FactorySpkStage,
+  HrdEmployeeRecord,
+  HrdLeaveRequest,
+  HrdRecruitmentCandidate,
   InternalRateCard,
   InternalStaffMember,
   InternalStaffRole,
@@ -359,7 +365,7 @@ export async function fetchAllPartnerProfilesForDirector(
     .not(
       'role',
       'in',
-      '(super_admin,ops_dispatch,ops_kyb,ops_finance,ops_support)'
+      '(super_admin,ops_dispatch,ops_kyb,ops_finance,ops_support,ops_hrd)'
     )
     .order('created_at', { ascending: false });
 
@@ -610,6 +616,7 @@ export async function fetchInternalStaffForDirector(
         'ops_kyb',
         'ops_finance',
         'ops_support',
+        'ops_hrd',
       ])
       .order('created_at', { ascending: true }),
     supabase
@@ -871,5 +878,411 @@ export async function updateInternalTicketStatusInDb(
     ? { syncedToDb: false, error: error.message }
     : { syncedToDb: true, error: null };
 }
+
+export async function updateInternalStaffMemberInDb(
+  memberId: string,
+  patch: {
+    email: string;
+    full_name: string;
+    role: InternalStaffRole;
+    department_title: string;
+  },
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase || memberId.startsWith('staff-')) {
+    return { syncedToDb: false, error: null };
+  }
+
+  const normalizedEmail = patch.email.trim().toLowerCase();
+
+  if (memberId.startsWith('invite-')) {
+    const rawId = memberId.replace('invite-', '');
+    const isUuid = /^[0-9a-f-]{36}$/i.test(rawId);
+    if (!isUuid) {
+      return { syncedToDb: false, error: null };
+    }
+    const { error } = await supabase
+      .from('internal_staff_invites')
+      .update({
+        email: normalizedEmail,
+        full_name: patch.full_name.trim(),
+        role: patch.role,
+        department_title: patch.department_title.trim(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', rawId);
+    return error
+      ? { syncedToDb: false, error: error.message }
+      : { syncedToDb: true, error: null };
+  }
+
+  const { error } = await supabase
+    .from('profiles')
+    .update({
+      email: normalizedEmail,
+      full_name: patch.full_name.trim(),
+      role: patch.role,
+      department_title: patch.department_title.trim(),
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', memberId);
+
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
+}
+
+export async function deleteInternalStaffInDb(
+  member: Pick<InternalStaffMember, 'id' | 'email'>,
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase || member.id.startsWith('staff-')) {
+    return { syncedToDb: false, error: null };
+  }
+
+  if (member.id.startsWith('invite-')) {
+    const rawId = member.id.replace('invite-', '');
+    const isUuid = /^[0-9a-f-]{36}$/i.test(rawId);
+    if (!isUuid) return { syncedToDb: false, error: null };
+    const { error } = await supabase
+      .from('internal_staff_invites')
+      .delete()
+      .eq('id', rawId);
+    return error
+      ? { syncedToDb: false, error: error.message }
+      : { syncedToDb: true, error: null };
+  }
+
+  // Demote active staff profile back or delete profile record if admin removes staff
+  const { error } = await supabase.from('profiles').delete().eq('id', member.id);
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
+}
+
+export async function deletePartnerProfileInDb(
+  partnerId: string,
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase || partnerId.startsWith('kyb-cand-')) {
+    return { syncedToDb: false, error: null };
+  }
+  const { error } = await supabase.from('profiles').delete().eq('id', partnerId);
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
+}
+
+export async function deleteMasterOrderInDb(
+  orderCode: string,
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase) {
+    return { syncedToDb: false, error: null };
+  }
+  await supabase.from('sub_spks').delete().eq('master_order_code', orderCode);
+  const { error } = await supabase
+    .from('master_orders')
+    .delete()
+    .eq('order_code', orderCode);
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
+}
+
+export async function deleteCorporateOpexLogInDb(
+  opexCode: string,
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase) {
+    return { syncedToDb: false, error: null };
+  }
+  const { error } = await supabase
+    .from('corporate_opex_logs')
+    .delete()
+    .eq('opex_code', opexCode);
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
+}
+
+export async function deleteInternalTicketInDb(
+  ticketCode: string,
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase) {
+    return { syncedToDb: false, error: null };
+  }
+  const { error } = await supabase
+    .from('internal_tickets')
+    .delete()
+    .eq('ticket_code', ticketCode);
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
+}
+
+// ============================================================================
+// AUTOMATED GENERAL LEDGER, ACCOUNTING SETTINGS & NEAR-CEILING APPROVAL HELPERS
+// ============================================================================
+
+export async function fetchAccountingSettingsInDb(
+  isPreview?: boolean
+): Promise<{ data: AccountingPolicySettings | null; error: string | null }> {
+  if (isPreview || !supabase) {
+    return { data: null, error: null };
+  }
+
+  const { data, error } = await supabase
+    .from('corporate_accounting_settings')
+    .select('*')
+    .eq('settings_key', 'default')
+    .maybeSingle();
+
+  if (error) {
+    return { data: null, error: error.message };
+  }
+  if (!data) {
+    return { data: null, error: null };
+  }
+
+  return {
+    data: {
+      default_platform_take_rate_pct: Number(data.default_platform_take_rate_pct) || 24,
+      export_handling_fee_pct: Number(data.export_handling_fee_pct) || 3.5,
+      ppn_rate_pct: Number(data.ppn_rate_pct) || 11,
+      pph_service_rate_pct: Number(data.pph_service_rate_pct) || 2,
+      escrow_admin_fee_idr: Number(data.escrow_admin_fee_idr) || 500_000,
+      auto_approve_ceiling_idr: Number(data.auto_approve_ceiling_idr) || 250_000_000,
+      near_ceiling_warning_pct: Number(data.near_ceiling_warning_pct) || 80,
+      allowed_corporate_domains: Array.isArray(data.allowed_corporate_domains)
+        ? (data.allowed_corporate_domains as string[])
+        : ['domestiqhub.com', 'domestiqhub.id'],
+    },
+    error: null,
+  };
+}
+
+export async function upsertAccountingSettingsInDb(
+  settings: AccountingPolicySettings,
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase) {
+    return { syncedToDb: false, error: null };
+  }
+
+  const { error } = await supabase
+    .from('corporate_accounting_settings')
+    .upsert(
+      {
+        settings_key: 'default',
+        ...settings,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'settings_key' }
+    );
+
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
+}
+
+export async function fetchAutomatedJournalsInDb(
+  isPreview?: boolean
+): Promise<{ data: AutomatedJournalEntry[]; error: string | null }> {
+  if (isPreview || !supabase) {
+    return { data: [], error: null };
+  }
+
+  const { data, error } = await supabase
+    .from('automated_ledger_entries')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(80);
+
+  if (error) {
+    return { data: [], error: error.message };
+  }
+  return { data: (data as AutomatedJournalEntry[]) ?? [], error: null };
+}
+
+export async function upsertAutomatedJournalInDb(
+  entry: Omit<AutomatedJournalEntry, 'id' | 'created_at'>,
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase) {
+    return { syncedToDb: false, error: null };
+  }
+
+  const { error } = await supabase
+    .from('automated_ledger_entries')
+    .upsert(entry, { onConflict: 'journal_code' });
+
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
+}
+
+export async function updateJournalApprovalInDb(
+  journalCode: string,
+  approvalStatus: ApprovalGuardStatus,
+  approvedBy: string,
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase) {
+    return { syncedToDb: false, error: null };
+  }
+
+  const { error } = await supabase
+    .from('automated_ledger_entries')
+    .update({
+      approval_status: approvalStatus,
+      approved_by: approvedBy,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('journal_code', journalCode);
+
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
+}
+
+export async function deleteAutomatedJournalInDb(
+  journalCode: string,
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase) {
+    return { syncedToDb: false, error: null };
+  }
+
+  const { error } = await supabase
+    .from('automated_ledger_entries')
+    .delete()
+    .eq('journal_code', journalCode);
+
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
+}
+
+// ============================================================================
+// INTERNAL HRD PT DOMESTIQ HUB INDONESIA HELPERS
+// ============================================================================
+
+export async function fetchHrdDataInDb(isPreview?: boolean): Promise<{
+  employees: HrdEmployeeRecord[];
+  leaves: HrdLeaveRequest[];
+  candidates: HrdRecruitmentCandidate[];
+  error: string | null;
+}> {
+  if (isPreview || !supabase) {
+    return { employees: [], leaves: [], candidates: [], error: null };
+  }
+
+  const [empRes, lveRes, candRes] = await Promise.all([
+    supabase
+      .from('hrd_employees')
+      .select('*')
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('hrd_leave_requests')
+      .select('*')
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('hrd_recruitment_candidates')
+      .select('*')
+      .order('created_at', { ascending: false }),
+  ]);
+
+  const err = empRes.error?.message || lveRes.error?.message || candRes.error?.message || null;
+  return {
+    employees: (empRes.data as HrdEmployeeRecord[]) ?? [],
+    leaves: (lveRes.data as HrdLeaveRequest[]) ?? [],
+    candidates: (candRes.data as HrdRecruitmentCandidate[]) ?? [],
+    error: err,
+  };
+}
+
+export async function upsertHrdEmployeeInDb(
+  emp: Omit<HrdEmployeeRecord, 'id'>,
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase) return { syncedToDb: false, error: null };
+  const { error } = await supabase
+    .from('hrd_employees')
+    .upsert(emp, { onConflict: 'employee_code' });
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
+}
+
+export async function deleteHrdEmployeeInDb(
+  employeeCode: string,
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase) return { syncedToDb: false, error: null };
+  const { error } = await supabase
+    .from('hrd_employees')
+    .delete()
+    .eq('employee_code', employeeCode);
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
+}
+
+export async function upsertHrdLeaveInDb(
+  leave: Omit<HrdLeaveRequest, 'id'>,
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase) return { syncedToDb: false, error: null };
+  const { error } = await supabase
+    .from('hrd_leave_requests')
+    .upsert(leave, { onConflict: 'leave_code' });
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
+}
+
+export async function deleteHrdLeaveInDb(
+  leaveCode: string,
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase) return { syncedToDb: false, error: null };
+  const { error } = await supabase
+    .from('hrd_leave_requests')
+    .delete()
+    .eq('leave_code', leaveCode);
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
+}
+
+export async function upsertHrdCandidateInDb(
+  cand: Omit<HrdRecruitmentCandidate, 'id'>,
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase) return { syncedToDb: false, error: null };
+  const { error } = await supabase
+    .from('hrd_recruitment_candidates')
+    .upsert(cand, { onConflict: 'candidate_code' });
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
+}
+
+export async function deleteHrdCandidateInDb(
+  candidateCode: string,
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase) return { syncedToDb: false, error: null };
+  const { error } = await supabase
+    .from('hrd_recruitment_candidates')
+    .delete()
+    .eq('candidate_code', candidateCode);
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
+}
+
 
 

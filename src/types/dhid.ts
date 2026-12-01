@@ -11,7 +11,8 @@ export type InternalStaffRole =
   | 'ops_dispatch'
   | 'ops_kyb'
   | 'ops_finance'
-  | 'ops_support';
+  | 'ops_support'
+  | 'ops_hrd';
 
 export type UserRole = PartnerRole | InternalStaffRole;
 
@@ -376,7 +377,8 @@ export type ExecutiveModuleKey =
   | 'spk_intervention'
   | 'security_audit'
   | 'staff_access'
-  | 'corporate_ops';
+  | 'corporate_ops'
+  | 'hrd_ops';
 
 export interface InternalStaffMember {
   id: string;
@@ -396,6 +398,12 @@ export type CorporateOpexCategory =
   | 'Operasional Survei Pabrik'
   | 'Kepatuhan & Pajak';
 
+export type ApprovalGuardStatus =
+  | 'Otomatis Disetujui'
+  | 'Perlu Approval'
+  | 'Disetujui Manual'
+  | 'Ditolak';
+
 export interface CorporateOpexLog {
   id: string;
   opex_code: string;
@@ -405,6 +413,7 @@ export interface CorporateOpexLog {
   incurred_date: string;
   approved_by: string;
   status: 'Diajukan' | 'Disetujui' | 'Dibayar Petty Cash';
+  approval_status?: ApprovalGuardStatus;
 }
 
 export interface InternalTicket {
@@ -431,4 +440,82 @@ export interface CorporateComplianceItem {
   due_date: string;
   status: 'Patuh / Selesai' | 'Mendekati Jatuh Tempo' | 'Perlu Tindakan';
 }
+
+export interface AccountingPolicySettings {
+  default_platform_take_rate_pct: number;
+  export_handling_fee_pct: number;
+  ppn_rate_pct: number;
+  pph_service_rate_pct: number;
+  escrow_admin_fee_idr: number;
+  auto_approve_ceiling_idr: number;
+  near_ceiling_warning_pct: number;
+  allowed_corporate_domains: string[];
+}
+
+export type AutomatedJournalSourceEvent =
+  | 'Order Escrow Masuk'
+  | 'Termin 50% DP Pabrik'
+  | 'Termin 30% Inbound Hub'
+  | 'Termin 20% QC Final / B/L'
+  | 'OpEx Korporat'
+  | 'Payroll HRD Internal'
+  | 'Penyesuaian Manual Akunting';
+
+export interface AutomatedJournalEntry {
+  id: string;
+  journal_code: string;
+  source_event: AutomatedJournalSourceEvent;
+  reference_code: string;
+  brand_or_subject: string;
+  debit_account: string;
+  credit_account: string;
+  gross_amount_idr: number;
+  recognized_revenue_idr: number;
+  escrow_liability_idr: number;
+  tax_payable_idr: number;
+  approval_status: ApprovalGuardStatus;
+  approved_by?: string;
+  note?: string;
+  created_at: string;
+}
+
+export interface HrdEmployeeRecord {
+  id: string;
+  employee_code: string;
+  full_name: string;
+  email: string;
+  department: string;
+  position_title: string;
+  employment_type: 'PKWTT (Tetap)' | 'PKWT (Kontrak)' | 'Probation';
+  base_salary_idr: number;
+  allowance_idr: number;
+  npwp_nik: string;
+  status: 'Aktif' | 'Cuti' | 'Nonaktif';
+}
+
+export interface HrdLeaveRequest {
+  id: string;
+  leave_code: string;
+  employee_name: string;
+  department: string;
+  leave_type:
+    | 'Cuti Tahunan'
+    | 'Izin Sakit'
+    | 'Perjalanan Dinas Survei'
+    | 'Lembur Operasional';
+  date_range: string;
+  days: number;
+  reason: string;
+  status: 'Menunggu HRD' | 'Disetujui' | 'Ditolak';
+}
+
+export interface HrdRecruitmentCandidate {
+  id: string;
+  candidate_code: string;
+  full_name: string;
+  target_role: string;
+  target_department: string;
+  stage: 'Screening CV' | 'Wawancara User' | 'Offering' | 'Diterima';
+}
+
 

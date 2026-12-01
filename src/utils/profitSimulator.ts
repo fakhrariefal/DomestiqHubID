@@ -212,6 +212,7 @@ const INTERNAL_STAFF_ROLES: UserRole[] = [
   'ops_kyb',
   'ops_finance',
   'ops_support',
+  'ops_hrd',
 ];
 
 export function isValidPartnerRole(value: string | null | undefined): value is PartnerRole {
@@ -222,7 +223,12 @@ export function isInternalStaffRole(
   value: string | null | undefined
 ): value is Extract<
   UserRole,
-  'super_admin' | 'ops_dispatch' | 'ops_kyb' | 'ops_finance' | 'ops_support'
+  | 'super_admin'
+  | 'ops_dispatch'
+  | 'ops_kyb'
+  | 'ops_finance'
+  | 'ops_support'
+  | 'ops_hrd'
 > {
   return Boolean(value && INTERNAL_STAFF_ROLES.includes(value as UserRole));
 }

@@ -75,6 +75,7 @@ export function WorkspaceRouter({
     case 'ops_kyb':
     case 'ops_finance':
     case 'ops_support':
+    case 'ops_hrd':
       return <DirectorCommandCenter profile={profile} onSignOut={onSignOut} />;
   }
 }

@@ -1,5 +1,8 @@
 import type {
+  AccountingPolicySettings,
   AmlAntiPoachingFlag,
+  ApprovalGuardStatus,
+  AutomatedJournalEntry,
   CoOwnedToolingAsset,
   CorporateComplianceItem,
   CorporateOpexLog,
@@ -7,6 +10,9 @@ import type {
   DirectorOrderIntervention,
   ExecutiveModuleKey,
   FactoryKurScoreEntry,
+  HrdEmployeeRecord,
+  HrdLeaveRequest,
+  HrdRecruitmentCandidate,
   InternalRateCard,
   InternalStaffMember,
   InternalStaffRole,
@@ -38,6 +44,11 @@ export interface StaffPermissions {
   canViewKurAndAml: boolean;
   canViewScfAndTooling: boolean;
   canManageStorageAging: boolean;
+  canDeleteAdminRecords: boolean;
+  canDeleteOperationalItems: boolean;
+  canManageAccountingPolicy: boolean;
+  canApproveNearCeiling: boolean;
+  canManageHrd: boolean;
   maskFactoryIdentities: boolean;
 }
 
@@ -47,6 +58,7 @@ export const INTERNAL_ROLE_LABELS: Record<InternalStaffRole, string> = {
   ops_kyb: 'Risk & Partner Curation',
   ops_finance: 'Finance & Tax Controller',
   ops_support: 'Brand Success & Helpdesk',
+  ops_hrd: 'HRD & People Ops PT DHID',
 };
 
 export const DEPARTMENT_PRESETS: Record<
@@ -57,6 +69,7 @@ export const DEPARTMENT_PRESETS: Record<
   ops_kyb: 'Divisi Manajemen Risiko, KUR & Kurasi KYB',
   ops_finance: 'Divisi Keuangan, Escrow PPMSE & Pajak',
   ops_support: 'Divisi Brand Success & Eskalasi SLA',
+  ops_hrd: 'Divisi HRD & Sumber Daya Manusia Internal PT DHID',
 };
 
 export function getPermissionsForInternalRole(
@@ -77,6 +90,7 @@ export function getPermissionsForInternalRole(
           'security_audit',
           'staff_access',
           'corporate_ops',
+          'hrd_ops',
         ],
         defaultModule: 'overview',
         canEditRateCards: true,
@@ -89,6 +103,11 @@ export function getPermissionsForInternalRole(
         canViewKurAndAml: true,
         canViewScfAndTooling: true,
         canManageStorageAging: true,
+        canDeleteAdminRecords: true,
+        canDeleteOperationalItems: true,
+        canManageAccountingPolicy: true,
+        canApproveNearCeiling: true,
+        canManageHrd: true,
         maskFactoryIdentities: false,
       };
     case 'ops_dispatch':
@@ -108,6 +127,11 @@ export function getPermissionsForInternalRole(
         canViewKurAndAml: false,
         canViewScfAndTooling: false,
         canManageStorageAging: true,
+        canDeleteAdminRecords: false,
+        canDeleteOperationalItems: true,
+        canManageAccountingPolicy: false,
+        canApproveNearCeiling: false,
+        canManageHrd: false,
         maskFactoryIdentities: false,
       };
     case 'ops_kyb':
@@ -127,6 +151,11 @@ export function getPermissionsForInternalRole(
         canViewKurAndAml: true,
         canViewScfAndTooling: false,
         canManageStorageAging: false,
+        canDeleteAdminRecords: false,
+        canDeleteOperationalItems: false,
+        canManageAccountingPolicy: false,
+        canApproveNearCeiling: false,
+        canManageHrd: false,
         maskFactoryIdentities: false,
       };
     case 'ops_finance':
@@ -146,6 +175,11 @@ export function getPermissionsForInternalRole(
         canViewKurAndAml: false,
         canViewScfAndTooling: false,
         canManageStorageAging: false,
+        canDeleteAdminRecords: false,
+        canDeleteOperationalItems: true,
+        canManageAccountingPolicy: true,
+        canApproveNearCeiling: true,
+        canManageHrd: false,
         maskFactoryIdentities: true,
       };
     case 'ops_support':
@@ -165,6 +199,35 @@ export function getPermissionsForInternalRole(
         canViewKurAndAml: false,
         canViewScfAndTooling: false,
         canManageStorageAging: false,
+        canDeleteAdminRecords: false,
+        canDeleteOperationalItems: true,
+        canManageAccountingPolicy: false,
+        canApproveNearCeiling: false,
+        canManageHrd: false,
+        maskFactoryIdentities: true,
+      };
+    case 'ops_hrd':
+      return {
+        role: 'ops_hrd',
+        roleTitle: 'HRD & People Ops PT DHID',
+        authoritySubtitle: 'Akses Terbatas · ops_hrd',
+        allowedModules: ['hrd_ops'],
+        defaultModule: 'hrd_ops',
+        canEditRateCards: false,
+        canEmergencyOverrideEscrow: false,
+        canManageStaff: false,
+        canViewClientFinancials: false,
+        canViewOpex: false,
+        canViewSupportTickets: false,
+        canViewCompliance: false,
+        canViewKurAndAml: false,
+        canViewScfAndTooling: false,
+        canManageStorageAging: false,
+        canDeleteAdminRecords: false,
+        canDeleteOperationalItems: true,
+        canManageAccountingPolicy: false,
+        canApproveNearCeiling: false,
+        canManageHrd: true,
         maskFactoryIdentities: true,
       };
     default:
@@ -184,6 +247,11 @@ export function getPermissionsForInternalRole(
         canViewKurAndAml: false,
         canViewScfAndTooling: false,
         canManageStorageAging: false,
+        canDeleteAdminRecords: false,
+        canDeleteOperationalItems: false,
+        canManageAccountingPolicy: false,
+        canApproveNearCeiling: false,
+        canManageHrd: false,
         maskFactoryIdentities: true,
       };
   }
@@ -739,18 +807,40 @@ export function applyDirectorInterventionUpdate(
   );
 }
 
+export const DEFAULT_ACCOUNTING_POLICY: AccountingPolicySettings = {
+  default_platform_take_rate_pct: 24,
+  export_handling_fee_pct: 3.5,
+  ppn_rate_pct: 11,
+  pph_service_rate_pct: 2,
+  escrow_admin_fee_idr: 500_000,
+  auto_approve_ceiling_idr: 250_000_000,
+  near_ceiling_warning_pct: 80,
+  allowed_corporate_domains: ['domestiqhub.com', 'domestiqhub.id'],
+};
+
 export function mergeOrdersIntoPpmseLedger(
   baseLedger: PpmseLedgerEntry[],
-  orders: DirectorOrderIntervention[]
+  orders: DirectorOrderIntervention[],
+  settings: AccountingPolicySettings = DEFAULT_ACCOUNTING_POLICY
 ): PpmseLedgerEntry[] {
+  const baseTakeRate = Math.max(0, Math.min(90, settings.default_platform_take_rate_pct)) / 100;
+  const exportFeeRate = Math.max(0, Math.min(30, settings.export_handling_fee_pct)) / 100;
+  const taxRate =
+    (Math.max(0, settings.ppn_rate_pct) + Math.max(0, settings.pph_service_rate_pct)) / 100;
+
   const existingCodes = new Set(baseLedger.map((row) => row.order_code));
   const extraRows: PpmseLedgerEntry[] = orders
     .filter((ord) => !existingCodes.has(ord.order_code))
     .map((ord) => {
       const gmv = Math.max(0, Math.round(ord.total_amount_idr));
-      const netRevenue = Math.round(gmv * 0.24);
+      const effectiveRate =
+        ord.trade_mode === 'export' ? baseTakeRate + exportFeeRate : baseTakeRate;
+      const netRevenue = Math.min(
+        gmv,
+        Math.round(gmv * effectiveRate + Math.max(0, settings.escrow_admin_fee_idr))
+      );
       const escrowPassThrough = Math.max(0, gmv - netRevenue);
-      const taxEstimate = Math.round(netRevenue * 0.11);
+      const taxEstimate = Math.round(netRevenue * taxRate);
       const settlementState: PpmseLedgerEntry['settlement_state'] = ord.escrow_frozen
         ? 'Escrow Terkunci'
         : ord.stage === 'qc_passed_20'
@@ -1014,6 +1104,16 @@ export const INITIAL_INTERNAL_STAFF: InternalStaffMember[] = [
     invite_status: 'Aktif',
     created_at: '2026-07-19T09:00:00Z',
   },
+  {
+    id: 'staff-hrd-006',
+    email: 'hrd@domestiqhub.com',
+    full_name: 'Sinta Larasati, S.Psi.',
+    role: 'ops_hrd',
+    department_title: 'HRD & People Ops PT DHID',
+    is_staff_active: true,
+    invite_status: 'Aktif',
+    created_at: '2026-08-05T09:00:00Z',
+  },
 ];
 
 export const INITIAL_CORPORATE_OPEX_LOGS: CorporateOpexLog[] = [
@@ -1026,6 +1126,7 @@ export const INITIAL_CORPORATE_OPEX_LOGS: CorporateOpexLog[] = [
     incurred_date: '2026-12-01',
     approved_by: 'Fakhri Arief',
     status: 'Dibayar Petty Cash',
+    approval_status: 'Otomatis Disetujui',
   },
   {
     id: 'opx-002',
@@ -1036,6 +1137,7 @@ export const INITIAL_CORPORATE_OPEX_LOGS: CorporateOpexLog[] = [
     incurred_date: '2026-12-01',
     approved_by: 'Bima Pratama, CPA',
     status: 'Disetujui',
+    approval_status: 'Otomatis Disetujui',
   },
   {
     id: 'opx-003',
@@ -1046,6 +1148,7 @@ export const INITIAL_CORPORATE_OPEX_LOGS: CorporateOpexLog[] = [
     incurred_date: '2026-11-29',
     approved_by: 'Bima Pratama, CPA',
     status: 'Dibayar Petty Cash',
+    approval_status: 'Otomatis Disetujui',
   },
   {
     id: 'opx-004',
@@ -1056,6 +1159,7 @@ export const INITIAL_CORPORATE_OPEX_LOGS: CorporateOpexLog[] = [
     incurred_date: '2026-11-27',
     approved_by: 'Fakhri Arief',
     status: 'Diajukan',
+    approval_status: 'Otomatis Disetujui',
   },
 ];
 
@@ -1141,7 +1245,19 @@ export const INITIAL_CORPORATE_COMPLIANCE: CorporateComplianceItem[] = [
   },
 ];
 
-export function validateInternalStaffEmail(email: string): {
+export function normalizeAllowedDomains(domains: string[]): string[] {
+  const cleaned = domains
+    .map((d) => d.trim().toLowerCase().replace(/^@+/, ''))
+    .filter(Boolean);
+  return cleaned.length > 0
+    ? Array.from(new Set(cleaned))
+    : [...DEFAULT_ACCOUNTING_POLICY.allowed_corporate_domains];
+}
+
+export function validateInternalStaffEmail(
+  email: string,
+  allowedDomains: string[] = DEFAULT_ACCOUNTING_POLICY.allowed_corporate_domains
+): {
   valid: boolean;
   normalizedEmail: string;
   error?: string;
@@ -1155,14 +1271,381 @@ export function validateInternalStaffEmail(email: string): {
       error: 'Masukkan alamat email yang valid.',
     };
   }
-  if (!normalized.endsWith('@domestiqhub.id')) {
+  const domains = normalizeAllowedDomains(allowedDomains);
+  if (domains.includes('*')) {
+    return { valid: true, normalizedEmail: normalized };
+  }
+  const emailDomain = normalized.split('@')[1] ?? '';
+  if (!domains.includes(emailDomain)) {
     return {
       valid: false,
       normalizedEmail: normalized,
-      error: 'Staf internal wajib menggunakan email korporat resmi @domestiqhub.id.',
+      error: `Email staf harus menggunakan domain korporat aktif (${domains
+        .map((d) => `@${d}`)
+        .join(', ')}). Admin dapat mengubah daftar domain di atas.`,
     };
   }
   return { valid: true, normalizedEmail: normalized };
+}
+
+export function evaluateCeilingApproval(
+  amountIdr: number,
+  settings: AccountingPolicySettings = DEFAULT_ACCOUNTING_POLICY
+): {
+  status: ApprovalGuardStatus;
+  thresholdIdr: number;
+  ceilingIdr: number;
+  ratioPct: number;
+  requiresApproval: boolean;
+} {
+  const ceilingIdr = Math.max(1_000_000, Math.round(settings.auto_approve_ceiling_idr));
+  const warningPct = Math.max(10, Math.min(100, settings.near_ceiling_warning_pct));
+  const thresholdIdr = Math.round(ceilingIdr * (warningPct / 100));
+  const safeAmount = Math.max(0, Math.round(amountIdr));
+  const ratioPct = Number(((safeAmount / ceilingIdr) * 100).toFixed(1));
+  const requiresApproval = safeAmount >= thresholdIdr;
+
+  return {
+    status: requiresApproval ? 'Perlu Approval' : 'Otomatis Disetujui',
+    thresholdIdr,
+    ceilingIdr,
+    ratioPct,
+    requiresApproval,
+  };
+}
+
+export function recomputeJournalWithSettings(
+  entry: AutomatedJournalEntry,
+  settings: AccountingPolicySettings
+): AutomatedJournalEntry {
+  const isRevenueJournal =
+    entry.source_event === 'Order Escrow Masuk' ||
+    entry.source_event === 'Termin 50% DP Pabrik' ||
+    entry.source_event === 'Termin 30% Inbound Hub' ||
+    entry.source_event === 'Termin 20% QC Final / B/L';
+
+  const guard = evaluateCeilingApproval(entry.gross_amount_idr, settings);
+  const preserveManualDecision =
+    entry.approval_status === 'Disetujui Manual' ||
+    entry.approval_status === 'Ditolak';
+  const nextApprovalStatus = preserveManualDecision
+    ? entry.approval_status
+    : guard.status;
+
+  if (!isRevenueJournal) {
+    return {
+      ...entry,
+      approval_status: nextApprovalStatus,
+    };
+  }
+
+  const takeRate = Math.max(0, Math.min(90, settings.default_platform_take_rate_pct)) / 100;
+  const taxRate =
+    (Math.max(0, settings.ppn_rate_pct) + Math.max(0, settings.pph_service_rate_pct)) / 100;
+
+  const isExport = entry.note?.toLowerCase().includes('ekspor') ?? false;
+  const exportFee = isExport
+    ? Math.max(0, Math.min(30, settings.export_handling_fee_pct)) / 100
+    : 0;
+
+  const gross = Math.max(0, Math.round(entry.gross_amount_idr));
+  const recognizedRevenue = Math.min(
+    gross,
+    Math.round(gross * (takeRate + exportFee) + Math.max(0, settings.escrow_admin_fee_idr))
+  );
+  const escrowLiability = Math.max(0, gross - recognizedRevenue);
+  const taxPayable = Math.round(recognizedRevenue * taxRate);
+
+  return {
+    ...entry,
+    recognized_revenue_idr: recognizedRevenue,
+    escrow_liability_idr: escrowLiability,
+    tax_payable_idr: taxPayable,
+    approval_status: nextApprovalStatus,
+  };
+}
+
+export function buildAutomatedJournalsFromOrders(
+  orders: DirectorOrderIntervention[],
+  settings: AccountingPolicySettings,
+  existingJournals: AutomatedJournalEntry[]
+): AutomatedJournalEntry[] {
+  const existingRefs = new Set(existingJournals.map((j) => j.reference_code));
+  const generated: AutomatedJournalEntry[] = [];
+
+  for (const ord of orders) {
+    if (existingRefs.has(ord.order_code)) continue;
+    const baseEntry: AutomatedJournalEntry = {
+      id: `jrn-auto-${ord.order_code}`,
+      journal_code: `JRN-${ord.order_code.slice(-6)}`,
+      source_event:
+        ord.stage === 'qc_passed_20'
+          ? 'Termin 20% QC Final / B/L'
+          : ord.stage === 'hub_shipped_30'
+          ? 'Termin 30% Inbound Hub'
+          : ord.stage === 'dp_50_drawn'
+          ? 'Termin 50% DP Pabrik'
+          : 'Order Escrow Masuk',
+      reference_code: ord.order_code,
+      brand_or_subject: ord.brand_name,
+      debit_account: '1102 · Rekening Bank Escrow PPMSE',
+      credit_account: '2101 · Titipan Dana Mitra & 4101 · Pendapatan Komisi DHID',
+      gross_amount_idr: ord.total_amount_idr,
+      recognized_revenue_idr: 0,
+      escrow_liability_idr: 0,
+      tax_payable_idr: 0,
+      approval_status: 'Otomatis Disetujui',
+      note: `Otomatis dari ${ord.spk_code} (${ord.trade_mode === 'export' ? 'Ekspor' : 'Domestik'})`,
+      created_at: new Date().toISOString(),
+    };
+    generated.push(recomputeJournalWithSettings(baseEntry, settings));
+  }
+
+  return [...generated, ...existingJournals];
+}
+
+export interface AutomatedJournalSummary {
+  totalGrossIdr: number;
+  totalRecognizedRevenueIdr: number;
+  totalEscrowLiabilityIdr: number;
+  totalTaxPayableIdr: number;
+  pendingCeilingApprovalCount: number;
+  autoApprovedCount: number;
+}
+
+export function summarizeAutomatedJournals(
+  entries: AutomatedJournalEntry[]
+): AutomatedJournalSummary {
+  return entries.reduce<AutomatedJournalSummary>(
+    (acc, j) => {
+      if (j.approval_status === 'Ditolak') return acc;
+      acc.totalGrossIdr += j.gross_amount_idr;
+      acc.totalRecognizedRevenueIdr += j.recognized_revenue_idr;
+      acc.totalEscrowLiabilityIdr += j.escrow_liability_idr;
+      acc.totalTaxPayableIdr += j.tax_payable_idr;
+      if (j.approval_status === 'Perlu Approval') {
+        acc.pendingCeilingApprovalCount += 1;
+      } else if (j.approval_status === 'Otomatis Disetujui') {
+        acc.autoApprovedCount += 1;
+      }
+      return acc;
+    },
+    {
+      totalGrossIdr: 0,
+      totalRecognizedRevenueIdr: 0,
+      totalEscrowLiabilityIdr: 0,
+      totalTaxPayableIdr: 0,
+      pendingCeilingApprovalCount: 0,
+      autoApprovedCount: 0,
+    }
+  );
+}
+
+export const INITIAL_AUTOMATED_JOURNALS: AutomatedJournalEntry[] = [
+  {
+    id: 'jrn-001',
+    journal_code: 'JRN-2026-882',
+    source_event: 'Termin 30% Inbound Hub',
+    reference_code: 'DHID-ORD-2026-882',
+    brand_or_subject: 'Lumina Botanika ID',
+    debit_account: '1102 · Rekening Bank Escrow PPMSE',
+    credit_account: '2101 · Titipan Dana Mitra & 4101 · Pendapatan Jasa PPMSE',
+    gross_amount_idr: 420_000_000,
+    recognized_revenue_idr: 116_000_000,
+    escrow_liability_idr: 304_000_000,
+    tax_payable_idr: 15_080_000,
+    approval_status: 'Perlu Approval',
+    note: 'Transaksi Ekspor Serum 20ml mendekati/melewati batas atas manual (Rp 250 Jt)',
+    created_at: '2026-12-01T08:15:00Z',
+  },
+  {
+    id: 'jrn-002',
+    journal_code: 'JRN-2026-891',
+    source_event: 'Termin 50% DP Pabrik',
+    reference_code: 'DHID-ORD-2026-891',
+    brand_or_subject: 'Sari Nutri Indonesia',
+    debit_account: '1102 · Rekening Bank Escrow PPMSE',
+    credit_account: '2101 · Titipan Dana Mitra & 4101 · Pendapatan Jasa PPMSE',
+    gross_amount_idr: 145_000_000,
+    recognized_revenue_idr: 35_300_000,
+    escrow_liability_idr: 109_700_000,
+    tax_payable_idr: 4_589_000,
+    approval_status: 'Otomatis Disetujui',
+    note: 'Di bawah ambang batas atas (auto-posted Domestik)',
+    created_at: '2026-12-01T09:10:00Z',
+  },
+  {
+    id: 'jrn-003',
+    journal_code: 'JRN-2026-905',
+    source_event: 'Termin 20% QC Final / B/L',
+    reference_code: 'DHID-ORD-2026-905',
+    brand_or_subject: 'Nusa Smart Tech',
+    debit_account: '1102 · Rekening Bank Escrow PPMSE',
+    credit_account: '2101 · Titipan Dana Mitra & 4101 · Pendapatan Jasa PPMSE',
+    gross_amount_idr: 685_000_000,
+    recognized_revenue_idr: 188_875_000,
+    escrow_liability_idr: 496_125_000,
+    tax_payable_idr: 24_553_750,
+    approval_status: 'Disetujui Manual',
+    approved_by: 'Fakhri Arief',
+    note: 'Batch Ekspor IoT Enclosure (telah direview & disetujui Direktur)',
+    created_at: '2026-11-30T17:40:00Z',
+  },
+];
+
+export const INITIAL_HRD_EMPLOYEES: HrdEmployeeRecord[] = [
+  {
+    id: 'hrd-emp-01',
+    employee_code: 'EMP-DHID-001',
+    full_name: 'Fakhri Arief',
+    email: 'fakhrariefal@domestiqhub.com',
+    department: 'Direksi Eksekutif',
+    position_title: 'President Director / CEO',
+    employment_type: 'PKWTT (Tetap)',
+    base_salary_idr: 35_000_000,
+    allowance_idr: 7_500_000,
+    npwp_nik: '3174011908900001',
+    status: 'Aktif',
+  },
+  {
+    id: 'hrd-emp-02',
+    employee_code: 'EMP-DHID-002',
+    full_name: 'Bima Pratama, CPA',
+    email: 'bima.finance@domestiqhub.id',
+    department: 'Divisi Keuangan & Pajak PPMSE',
+    position_title: 'Finance & Tax Controller',
+    employment_type: 'PKWTT (Tetap)',
+    base_salary_idr: 16_500_000,
+    allowance_idr: 3_000_000,
+    npwp_nik: '3173021405920004',
+    status: 'Aktif',
+  },
+  {
+    id: 'hrd-emp-03',
+    employee_code: 'EMP-DHID-003',
+    full_name: 'Reno Adiputra',
+    email: 'reno.supplychain@domestiqhub.id',
+    department: 'Divisi Supply Chain & Orkestrasi',
+    position_title: 'Lead Supply Chain Ops',
+    employment_type: 'PKWTT (Tetap)',
+    base_salary_idr: 14_000_000,
+    allowance_idr: 2_500_000,
+    npwp_nik: '3275040811930002',
+    status: 'Aktif',
+  },
+  {
+    id: 'hrd-emp-04',
+    employee_code: 'EMP-DHID-004',
+    full_name: 'Nabila Kusumawardhani',
+    email: 'nabila.risk@domestiqhub.id',
+    department: 'Divisi Manajemen Risiko & KYB',
+    position_title: 'Risk & Partner Curation Analyst',
+    employment_type: 'PKWT (Kontrak)',
+    base_salary_idr: 11_500_000,
+    allowance_idr: 2_000_000,
+    npwp_nik: '3175092203960007',
+    status: 'Aktif',
+  },
+  {
+    id: 'hrd-emp-05',
+    employee_code: 'EMP-DHID-005',
+    full_name: 'Sinta Larasati, S.Psi.',
+    email: 'hrd@domestiqhub.com',
+    department: 'Divisi HRD & Sumber Daya Manusia Internal PT DHID',
+    position_title: 'HRD & People Ops Lead',
+    employment_type: 'PKWTT (Tetap)',
+    base_salary_idr: 13_500_000,
+    allowance_idr: 2_500_000,
+    npwp_nik: '3171031107940003',
+    status: 'Aktif',
+  },
+];
+
+export const INITIAL_HRD_LEAVES: HrdLeaveRequest[] = [
+  {
+    id: 'lve-01',
+    leave_code: 'LVE-2026-104',
+    employee_name: 'Reno Adiputra',
+    department: 'Supply Chain Ops',
+    leave_type: 'Perjalanan Dinas Survei',
+    date_range: '2026-12-03 s/d 2026-12-04',
+    days: 2,
+    reason: 'Inspeksi mesin CNC dan CPKB calon pabrik mitra Cikarang & Karawang.',
+    status: 'Menunggu HRD',
+  },
+  {
+    id: 'lve-02',
+    leave_code: 'LVE-2026-105',
+    employee_name: 'Nadya Maharani',
+    department: 'Brand Success & Helpdesk',
+    leave_type: 'Cuti Tahunan',
+    date_range: '2026-12-12 s/d 2026-12-13',
+    days: 2,
+    reason: 'Keperluan keluarga, sudah ada backup shift SLA.',
+    status: 'Disetujui',
+  },
+];
+
+export const INITIAL_HRD_CANDIDATES: HrdRecruitmentCandidate[] = [
+  {
+    id: 'rec-01',
+    candidate_code: 'REC-2026-018',
+    full_name: 'Dimas Prasetyo',
+    target_role: 'QC Inspector Kosmetik & F&B',
+    target_department: 'Divisi Supply Chain & Orkestrasi',
+    stage: 'Wawancara User',
+  },
+  {
+    id: 'rec-02',
+    candidate_code: 'REC-2026-019',
+    full_name: 'Ayu Lestari, S.E.',
+    target_role: 'Junior Tax & Escrow Accountant',
+    target_department: 'Divisi Keuangan & Pajak PPMSE',
+    stage: 'Offering',
+  },
+];
+
+export function summarizeHrdPayroll(employees: HrdEmployeeRecord[]): {
+  activeHeadcount: number;
+  totalHeadcount: number;
+  totalMonthlyPayrollIdr: number;
+} {
+  const active = employees.filter((e) => e.status !== 'Nonaktif');
+  const totalMonthlyPayrollIdr = active.reduce(
+    (sum, emp) => sum + (Number(emp.base_salary_idr) || 0) + (Number(emp.allowance_idr) || 0),
+    0
+  );
+  return {
+    activeHeadcount: active.length,
+    totalHeadcount: employees.length,
+    totalMonthlyPayrollIdr,
+  };
+}
+
+export const CLEARED_DUMMY_STORAGE_KEY = 'dhid_cleared_dummy_ids_v1';
+
+export function readClearedDummyIds(): string[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(CLEARED_DUMMY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeClearedDummyIds(ids: string[]): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(
+      CLEARED_DUMMY_STORAGE_KEY,
+      JSON.stringify(Array.from(new Set(ids)))
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 export interface CorporateOpexSummary {
@@ -1177,6 +1660,7 @@ export function summarizeCorporateOpex(
 ): CorporateOpexSummary {
   return logs.reduce<CorporateOpexSummary>(
     (acc, item) => {
+      if (item.approval_status === 'Ditolak') return acc;
       acc.totalOpexIdr += item.amount_idr;
       if (item.status === 'Dibayar Petty Cash') {
         acc.paidPettyCashIdr += item.amount_idr;
