@@ -1,8 +1,13 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type {
+  CorporateOpexLog,
   DirectorOrderIntervention,
   FactorySpkStage,
   InternalRateCard,
+  InternalStaffMember,
+  InternalStaffRole,
+  InternalTicket,
+  InvestorCommitmentEntry,
   KybStatus,
   MasterOrder,
   PartnerRole,
@@ -351,7 +356,11 @@ export async function fetchAllPartnerProfilesForDirector(
   const { data, error } = await supabase
     .from('profiles')
     .select('*')
-    .neq('role', 'super_admin')
+    .not(
+      'role',
+      'in',
+      '(super_admin,ops_dispatch,ops_kyb,ops_finance,ops_support)'
+    )
     .order('created_at', { ascending: false });
 
   if (error) {
@@ -448,11 +457,19 @@ export async function fetchMasterOrdersAndSpksForDirector(
     master_order_code: string;
     masked_title: string;
     stage: FactorySpkStage;
+    bl_awb_uploaded?: boolean;
     qc_notes?: string;
   }>;
 
   const merged: DirectorOrderIntervention[] = orders.map((order) => {
     const matchedSpk = spks.find((s) => s.master_order_code === order.order_code);
+    const notes = matchedSpk?.qc_notes ?? '';
+    const factoryMatch = notes.match(/Factory:\s*([^|]+)/);
+    const hubMatch = notes.match(/Hub:\s*([^|]+)/);
+    const logisticsMatch = notes.match(/Logistik:\s*([^|]+)/);
+    const legalMatch = notes.match(/Legal:\s*([^|]+)/);
+    const noteMatch = notes.match(/Catatan:\s*(.+)$/);
+
     return {
       order_code: order.order_code,
       brand_name: order.brand_name,
@@ -460,11 +477,14 @@ export async function fetchMasterOrdersAndSpksForDirector(
       total_amount_idr: Number(order.total_amount_idr) || 0,
       legal_permit_unlocked: Boolean(order.legal_permit_unlocked),
       escrow_frozen: order.status?.toLowerCase().includes('beku') ?? false,
-      dispute_note: matchedSpk?.qc_notes ?? null,
+      dispute_note: noteMatch ? noteMatch[1].trim() : matchedSpk?.qc_notes ?? null,
       spk_code: matchedSpk?.spk_code ?? `SPK-${order.order_code.slice(-3)}`,
       masked_title: matchedSpk?.masked_title ?? 'Batch Produksi Terenkripsi',
-      assigned_factory: 'CV Karya Sentosa Lab',
-      assigned_logistics: 'PT Lintas Nusantara Kargo',
+      assigned_factory: factoryMatch?.[1]?.trim() || 'CV Karya Sentosa Lab',
+      assigned_hub: hubMatch?.[1]?.trim() || 'Hub Logistik Jababeka 01',
+      assigned_logistics: logisticsMatch?.[1]?.trim() || 'PT Lintas Nusantara Kargo',
+      assigned_legal: legalMatch?.[1]?.trim() || 'Kusuma Legal & IP Advisory',
+      bl_awb_uploaded: Boolean(matchedSpk?.bl_awb_uploaded),
       stage: matchedSpk?.stage ?? 'pending_nda',
     };
   });
@@ -479,7 +499,12 @@ export async function applyDirectorOrderInterventionInDb(
     legal_permit_unlocked: boolean;
     escrow_frozen: boolean;
     assigned_factory: string;
+    assigned_hub?: string;
     assigned_logistics: string;
+    assigned_legal?: string;
+    bl_awb_uploaded?: boolean;
+    stage?: FactorySpkStage;
+    dispute_note?: string | null;
   },
   isPreview?: boolean
 ): Promise<{ syncedToDb: boolean; error: string | null }> {
@@ -505,14 +530,346 @@ export async function applyDirectorOrderInterventionInDb(
     return { syncedToDb: false, error: orderError.message };
   }
 
-  await supabase
-    .from('sub_spks')
-    .update({
-      qc_notes: `Factory: ${patch.assigned_factory} | Logistik: ${patch.assigned_logistics}`,
-    })
-    .eq('spk_code', spkCode);
+  const qcSegments = [
+    `Factory: ${patch.assigned_factory}`,
+    `Hub: ${patch.assigned_hub ?? 'Hub Logistik Jababeka 01'}`,
+    `Logistik: ${patch.assigned_logistics}`,
+    `Legal: ${patch.assigned_legal ?? 'Kusuma Legal & IP Advisory'}`,
+  ];
+  if (patch.dispute_note?.trim()) {
+    qcSegments.push(`Catatan: ${patch.dispute_note.trim()}`);
+  }
+
+  const spkUpdate: Record<string, unknown> = {
+    qc_notes: qcSegments.join(' | '),
+  };
+  if (patch.stage) spkUpdate.stage = patch.stage;
+  if (typeof patch.bl_awb_uploaded === 'boolean') {
+    spkUpdate.bl_awb_uploaded = patch.bl_awb_uploaded;
+  }
+
+  await supabase.from('sub_spks').update(spkUpdate).eq('spk_code', spkCode);
 
   return { syncedToDb: true, error: null };
+}
+
+export async function fetchInvestorCommitmentsForDirector(
+  isPreview?: boolean
+): Promise<{ data: InvestorCommitmentEntry[]; error: string | null }> {
+  if (isPreview || !supabase) {
+    return { data: [], error: null };
+  }
+
+  const { data, error } = await supabase
+    .from('investor_commitments')
+    .select('id, deal_code, investor_id, amount_idr, created_at')
+    .order('created_at', { ascending: false })
+    .limit(25);
+
+  if (error) {
+    return { data: [], error: error.message };
+  }
+
+  const rows = ((data ?? []) as Array<{
+    id: string;
+    deal_code: string;
+    investor_id: string;
+    amount_idr: number;
+    created_at: string;
+  }>).map((row) => ({
+    id: row.id,
+    deal_code: row.deal_code,
+    deal_title: `Komitmen Pendanaan ${row.deal_code}`,
+    investor_name: `Investor ${row.investor_id.slice(0, 8)}`,
+    amount_idr: Number(row.amount_idr) || 0,
+    tax_mode: 'Sesuai Status UBO/DGT',
+    created_at: row.created_at,
+  }));
+
+  return { data: rows, error: null };
+}
+
+// ============================================================================
+// INTERNAL STAFF MANAGEMENT, CORPORATE OPEX & SLA TICKET HELPERS
+// ============================================================================
+
+export async function fetchInternalStaffForDirector(
+  isPreview?: boolean
+): Promise<{ data: InternalStaffMember[]; error: string | null }> {
+  if (isPreview || !supabase) {
+    return { data: [], error: null };
+  }
+
+  const [profilesRes, invitesRes] = await Promise.all([
+    supabase
+      .from('profiles')
+      .select('id, email, full_name, role, department_title, is_staff_active, created_at')
+      .in('role', [
+        'super_admin',
+        'ops_dispatch',
+        'ops_kyb',
+        'ops_finance',
+        'ops_support',
+      ])
+      .order('created_at', { ascending: true }),
+    supabase
+      .from('internal_staff_invites')
+      .select('id, email, full_name, role, department_title, is_active, created_at')
+      .order('created_at', { ascending: false }),
+  ]);
+
+  if (profilesRes.error) {
+    return { data: [], error: profilesRes.error.message };
+  }
+
+  const activeMembers: InternalStaffMember[] = ((profilesRes.data ?? []) as Array<{
+    id: string;
+    email?: string | null;
+    full_name: string;
+    role: InternalStaffRole;
+    department_title?: string | null;
+    is_staff_active?: boolean | null;
+    created_at?: string;
+  }>).map((row) => ({
+    id: row.id,
+    email: row.email ?? '-',
+    full_name: row.full_name,
+    role: row.role,
+    department_title: row.department_title ?? 'Staf Operasional Internal',
+    is_staff_active: row.is_staff_active ?? true,
+    invite_status: 'Aktif',
+    created_at: row.created_at,
+  }));
+
+  const activeEmails = new Set(
+    activeMembers.map((m) => m.email.trim().toLowerCase())
+  );
+
+  const pendingInvites: InternalStaffMember[] = ((invitesRes.data ?? []) as Array<{
+    id: string;
+    email: string;
+    full_name: string;
+    role: Exclude<InternalStaffRole, 'super_admin'>;
+    department_title: string;
+    is_active: boolean;
+    created_at?: string;
+  }>)
+    .filter((inv) => !activeEmails.has(inv.email.trim().toLowerCase()))
+    .map((inv) => ({
+      id: `invite-${inv.id}`,
+      email: inv.email,
+      full_name: inv.full_name,
+      role: inv.role,
+      department_title: inv.department_title,
+      is_staff_active: inv.is_active,
+      invite_status: 'Menunggu Login Pertama',
+      created_at: inv.created_at,
+    }));
+
+  return { data: [...activeMembers, ...pendingInvites], error: null };
+}
+
+export async function inviteOrAssignInternalStaffInDb(
+  input: {
+    email: string;
+    full_name: string;
+    role: Exclude<InternalStaffRole, 'super_admin'>;
+    department_title: string;
+  },
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase) {
+    return { syncedToDb: false, error: null };
+  }
+
+  const normalizedEmail = input.email.trim().toLowerCase();
+
+  // If the user already registered in profiles, promote/update immediately
+  const { data: existingProfile } = await supabase
+    .from('profiles')
+    .select('id')
+    .eq('email', normalizedEmail)
+    .maybeSingle();
+
+  if (existingProfile?.id) {
+    const { error: updErr } = await supabase
+      .from('profiles')
+      .update({
+        role: input.role,
+        full_name: input.full_name.trim(),
+        brand_name: 'PT Domestiq Hub Indonesia',
+        department_title: input.department_title.trim(),
+        is_staff_active: true,
+        kyb_status: 'verified',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', existingProfile.id);
+
+    if (updErr) {
+      return { syncedToDb: false, error: updErr.message };
+    }
+    return { syncedToDb: true, error: null };
+  }
+
+  const { error: invErr } = await supabase
+    .from('internal_staff_invites')
+    .upsert(
+      {
+        email: normalizedEmail,
+        full_name: input.full_name.trim(),
+        role: input.role,
+        department_title: input.department_title.trim(),
+        is_active: true,
+      },
+      { onConflict: 'email' }
+    );
+
+  if (invErr) {
+    return { syncedToDb: false, error: invErr.message };
+  }
+  return { syncedToDb: true, error: null };
+}
+
+export async function toggleInternalStaffActiveInDb(
+  staff: Pick<InternalStaffMember, 'id' | 'email'>,
+  nextActive: boolean,
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (
+    isPreview ||
+    !supabase ||
+    staff.id.startsWith('staff-')
+  ) {
+    return { syncedToDb: false, error: null };
+  }
+
+  if (staff.id.startsWith('invite-')) {
+    const inviteUuid = staff.id.replace('invite-', '');
+    const { error } = await supabase
+      .from('internal_staff_invites')
+      .update({ is_active: nextActive })
+      .eq('id', inviteUuid);
+    return error
+      ? { syncedToDb: false, error: error.message }
+      : { syncedToDb: true, error: null };
+  }
+
+  const { error } = await supabase
+    .from('profiles')
+    .update({
+      is_staff_active: nextActive,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', staff.id);
+
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
+}
+
+export async function fetchCorporateOpexLogs(
+  isPreview?: boolean
+): Promise<{ data: CorporateOpexLog[]; error: string | null }> {
+  if (isPreview || !supabase) {
+    return { data: [], error: null };
+  }
+
+  const { data, error } = await supabase
+    .from('corporate_opex_logs')
+    .select('*')
+    .order('incurred_date', { ascending: false })
+    .limit(50);
+
+  if (error) {
+    return { data: [], error: error.message };
+  }
+  return { data: (data as CorporateOpexLog[]) ?? [], error: null };
+}
+
+export async function createCorporateOpexLogInDb(
+  log: Omit<CorporateOpexLog, 'id'>,
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase) {
+    return { syncedToDb: false, error: null };
+  }
+
+  const { error } = await supabase.from('corporate_opex_logs').insert(log);
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
+}
+
+export async function updateCorporateOpexStatusInDb(
+  opexCode: string,
+  status: CorporateOpexLog['status'],
+  approvedBy: string,
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase) {
+    return { syncedToDb: false, error: null };
+  }
+
+  const { error } = await supabase
+    .from('corporate_opex_logs')
+    .update({ status, approved_by: approvedBy })
+    .eq('opex_code', opexCode);
+
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
+}
+
+export async function fetchInternalTickets(
+  isPreview?: boolean
+): Promise<{ data: InternalTicket[]; error: string | null }> {
+  if (isPreview || !supabase) {
+    return { data: [], error: null };
+  }
+
+  const { data, error } = await supabase
+    .from('internal_tickets')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(50);
+
+  if (error) {
+    return { data: [], error: error.message };
+  }
+  return { data: (data as InternalTicket[]) ?? [], error: null };
+}
+
+export async function createInternalTicketInDb(
+  ticket: Omit<InternalTicket, 'id' | 'created_at'>,
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase) {
+    return { syncedToDb: false, error: null };
+  }
+
+  const { error } = await supabase.from('internal_tickets').insert(ticket);
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
+}
+
+export async function updateInternalTicketStatusInDb(
+  ticketCode: string,
+  patch: Partial<Pick<InternalTicket, 'status' | 'assigned_dept' | 'resolution_note'>>,
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase) {
+    return { syncedToDb: false, error: null };
+  }
+
+  const { error } = await supabase
+    .from('internal_tickets')
+    .update({ ...patch, updated_at: new Date().toISOString() })
+    .eq('ticket_code', ticketCode);
+
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
 }
 
 

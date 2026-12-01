@@ -6,7 +6,14 @@ export type PartnerRole =
   | 'legal'
   | 'investor';
 
-export type UserRole = PartnerRole | 'super_admin';
+export type InternalStaffRole =
+  | 'super_admin'
+  | 'ops_dispatch'
+  | 'ops_kyb'
+  | 'ops_finance'
+  | 'ops_support';
+
+export type UserRole = PartnerRole | InternalStaffRole;
 
 export type CurrencyCode = 'IDR' | 'USD' | 'SGD';
 
@@ -32,6 +39,8 @@ export interface UserProfile {
   kyb_data?: Record<string, string | boolean | number>;
   stage2_completed?: boolean;
   onboarding_code?: string;
+  department_title?: string;
+  is_staff_active?: boolean;
   created_at?: string;
   updated_at?: string;
 }
@@ -304,8 +313,21 @@ export interface DirectorOrderIntervention {
   spk_code: string;
   masked_title: string;
   assigned_factory: string;
+  assigned_hub?: string;
   assigned_logistics: string;
+  assigned_legal?: string;
+  bl_awb_uploaded?: boolean;
   stage: FactorySpkStage;
+}
+
+export interface InvestorCommitmentEntry {
+  id: string;
+  deal_code: string;
+  deal_title: string;
+  investor_name: string;
+  amount_idr: number;
+  tax_mode: string;
+  created_at: string;
 }
 
 export interface CoOwnedToolingAsset {
@@ -334,6 +356,7 @@ export interface StorageAgingAlert {
   aging_days: number;
   pallets: number;
   daily_surcharge_idr: number;
+  action_taken?: 'Menunggu Tindakan' | 'Tagihan 2x Diterbitkan' | 'Dijadwalkan Retur';
 }
 
 export interface AmlAntiPoachingFlag {
@@ -343,5 +366,69 @@ export interface AmlAntiPoachingFlag {
   detail: string;
   severity: 'Tinggi' | 'Sedang';
   resolved: boolean;
+}
+
+export type ExecutiveModuleKey =
+  | 'overview'
+  | 'ppmse_ledger'
+  | 'rate_cards'
+  | 'kyb_curation'
+  | 'spk_intervention'
+  | 'security_audit'
+  | 'staff_access'
+  | 'corporate_ops';
+
+export interface InternalStaffMember {
+  id: string;
+  email: string;
+  full_name: string;
+  role: InternalStaffRole;
+  department_title: string;
+  is_staff_active: boolean;
+  invite_status?: 'Aktif' | 'Menunggu Login Pertama';
+  created_at?: string;
+}
+
+export type CorporateOpexCategory =
+  | 'Gaji Staf'
+  | 'Server & Cloud'
+  | 'Legalitas Internal'
+  | 'Operasional Survei Pabrik'
+  | 'Kepatuhan & Pajak';
+
+export interface CorporateOpexLog {
+  id: string;
+  opex_code: string;
+  category: CorporateOpexCategory;
+  description: string;
+  amount_idr: number;
+  incurred_date: string;
+  approved_by: string;
+  status: 'Diajukan' | 'Disetujui' | 'Dibayar Petty Cash';
+}
+
+export interface InternalTicket {
+  id: string;
+  ticket_code: string;
+  requester_brand: string;
+  masked_spk_ref: string;
+  masked_factory_code: string;
+  subject: string;
+  priority: 'Tinggi' | 'Sedang' | 'Rendah';
+  sla_deadline_hours: number;
+  elapsed_hours: number;
+  assigned_dept: Exclude<InternalStaffRole, 'super_admin'>;
+  status: 'Terbuka' | 'Dieskalasi' | 'Selesai';
+  resolution_note?: string;
+  created_at: string;
+}
+
+export interface CorporateComplianceItem {
+  code: string;
+  title: string;
+  regulator: string;
+  cadence: string;
+  due_date: string;
+  status: 'Patuh / Selesai' | 'Mendekati Jatuh Tempo' | 'Perlu Tindakan';
 }
 

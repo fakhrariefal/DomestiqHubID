@@ -3,23 +3,51 @@ import assert from 'node:assert/strict';
 import {
   applyDirectorInterventionUpdate,
   applyPartnerKybDecision,
+  buildEcosystemPulse,
   calculateRateCardPricing,
   clampEnterpriseMarginPct,
   clampStarterMarginPct,
+  exportPpmseLedgerCsv,
+  filterInternalTickets,
+  filterOrdersForDirector,
+  filterPartnersForDirector,
+  formatKybDataEntries,
+  getPermissionsForInternalRole,
+  getSlaStatusInfo,
+  INITIAL_AGING_ALERTS,
+  INITIAL_CORPORATE_OPEX_LOGS,
   INITIAL_INTERNAL_RATE_CARDS,
+  INITIAL_INTERNAL_TICKETS,
+  INITIAL_INVESTOR_COMMITMENTS,
   INITIAL_ORDER_INTERVENTIONS,
   INITIAL_PARTNER_QUEUE,
   INITIAL_PPMSE_LEDGER,
+  INITIAL_SECURITY_FLAGS,
+  mergeOrdersIntoPpmseLedger,
   resolveCeoRouteAccess,
+  summarizeCorporateOpex,
   summarizePpmseLedger,
+  validateInternalStaffEmail,
 } from './directorLogic';
-import { isValidPartnerRole, resolvePostAuthRoute } from './profitSimulator';
+import {
+  isInternalStaffRole,
+  isValidPartnerRole,
+  resolvePostAuthRoute,
+} from './profitSimulator';
 
-test('resolveCeoRouteAccess strictly gates /ceo-command to super_admin only', () => {
-  assert.deepEqual(resolveCeoRouteAccess('/ceo-command', 'super_admin'), {
-    allowDirectorCenter: true,
-    shouldRedirectToRoot: false,
-  });
+test('resolveCeoRouteAccess allows all 5 internal corporate roles and rejects partners', () => {
+  for (const internalRole of [
+    'super_admin',
+    'ops_dispatch',
+    'ops_kyb',
+    'ops_finance',
+    'ops_support',
+  ] as const) {
+    assert.deepEqual(resolveCeoRouteAccess('/ceo-command', internalRole), {
+      allowDirectorCenter: true,
+      shouldRedirectToRoot: false,
+    });
+  }
   assert.deepEqual(resolveCeoRouteAccess('/ceo-command', 'entrepreneur'), {
     allowDirectorCenter: false,
     shouldRedirectToRoot: true,
@@ -34,24 +62,99 @@ test('resolveCeoRouteAccess strictly gates /ceo-command to super_admin only', ()
   });
 });
 
-test('isValidPartnerRole rejects super_admin so localStorage pending role cannot escalate privileges', () => {
-  assert.equal(isValidPartnerRole('super_admin'), false);
-  const decision = resolvePostAuthRoute(
-    {
-      id: 'u-ceo',
-      role: 'super_admin',
-      full_name: 'Fakhri Arief',
-      brand_name: 'PT Domestiq Hub Indonesia',
-      whatsapp: '+62811100001',
-      city_country: 'Jakarta, Indonesia',
-      currency: 'IDR',
-      kyb_status: 'verified',
-    },
-    'entrepreneur'
+test('isValidPartnerRole rejects internal staff roles so localStorage pending role cannot escalate privileges', () => {
+  for (const internalRole of [
+    'super_admin',
+    'ops_dispatch',
+    'ops_kyb',
+    'ops_finance',
+    'ops_support',
+  ] as const) {
+    assert.equal(isValidPartnerRole(internalRole), false);
+    assert.equal(isInternalStaffRole(internalRole), true);
+
+    const decision = resolvePostAuthRoute(
+      {
+        id: `u-${internalRole}`,
+        role: internalRole,
+        full_name: 'Internal Staff',
+        brand_name: 'PT Domestiq Hub Indonesia',
+        whatsapp: '-',
+        city_country: 'Jakarta, Indonesia',
+        currency: 'IDR',
+        kyb_status: 'verified',
+      },
+      'entrepreneur'
+    );
+    assert.equal(decision.destination, 'workspace');
+    assert.equal(decision.roleToApply, internalRole);
+    assert.equal(decision.shouldPersistRoleUpdate, false);
+    assert.equal(decision.shouldClearPendingRole, true);
+  }
+});
+
+test('getPermissionsForInternalRole enforces strict zero-leakage RBAC across all 5 roles', () => {
+  const ceo = getPermissionsForInternalRole('super_admin');
+  assert.equal(ceo.defaultModule, 'overview');
+  assert.equal(ceo.allowedModules.length, 8);
+  assert.equal(ceo.canEditRateCards, true);
+  assert.equal(ceo.canEmergencyOverrideEscrow, true);
+  assert.equal(ceo.canManageStaff, true);
+
+  const dispatch = getPermissionsForInternalRole('ops_dispatch');
+  assert.deepEqual(dispatch.allowedModules, ['spk_intervention']);
+  assert.equal(dispatch.canEditRateCards, false);
+  assert.equal(dispatch.canViewClientFinancials, false);
+  assert.equal(dispatch.canEmergencyOverrideEscrow, false);
+  assert.equal(dispatch.canManageStorageAging, true);
+
+  const kyb = getPermissionsForInternalRole('ops_kyb');
+  assert.deepEqual(kyb.allowedModules, ['kyb_curation', 'security_audit']);
+  assert.equal(kyb.canViewKurAndAml, true);
+  assert.equal(kyb.canViewScfAndTooling, false);
+  assert.equal(kyb.canEditRateCards, false);
+
+  const finance = getPermissionsForInternalRole('ops_finance');
+  assert.deepEqual(finance.allowedModules, ['ppmse_ledger', 'corporate_ops']);
+  assert.equal(finance.canViewOpex, true);
+  assert.equal(finance.canViewCompliance, true);
+  assert.equal(finance.canViewSupportTickets, false);
+  assert.equal(finance.canEditRateCards, false);
+
+  const support = getPermissionsForInternalRole('ops_support');
+  assert.deepEqual(support.allowedModules, ['corporate_ops']);
+  assert.equal(support.canViewSupportTickets, true);
+  assert.equal(support.maskFactoryIdentities, true);
+  assert.equal(support.canViewOpex, false);
+  assert.equal(support.canViewClientFinancials, false);
+});
+
+test('Module 6 & 7 helpers validate @domestiqhub.id emails, summarize OpEx, and compute SLA alerts', () => {
+  assert.equal(validateInternalStaffEmail('staff@gmail.com').valid, false);
+  assert.equal(
+    validateInternalStaffEmail('  Reno.Ops@DomestiqHub.id ').normalizedEmail,
+    'reno.ops@domestiqhub.id'
   );
-  assert.equal(decision.destination, 'workspace');
-  assert.equal(decision.roleToApply, 'super_admin');
-  assert.equal(decision.shouldPersistRoleUpdate, false);
+  assert.equal(validateInternalStaffEmail('reno.ops@domestiqhub.id').valid, true);
+
+  const opex = summarizeCorporateOpex(INITIAL_CORPORATE_OPEX_LOGS);
+  assert.equal(opex.itemCount, INITIAL_CORPORATE_OPEX_LOGS.length);
+  assert.ok(opex.totalOpexIdr > opex.paidPettyCashIdr);
+
+  const warningSla = getSlaStatusInfo(INITIAL_INTERNAL_TICKETS[0]);
+  assert.equal(warningSla.remainingHours, 3);
+  assert.equal(warningSla.isWarning, true);
+  assert.equal(warningSla.isBreached, false);
+
+  const resolvedSla = getSlaStatusInfo(INITIAL_INTERNAL_TICKETS[2]);
+  assert.equal(resolvedSla.label, 'SLA Terpenuhi');
+
+  const maskedFacMatches = filterInternalTickets(
+    INITIAL_INTERNAL_TICKETS,
+    'all',
+    'DHID-FAC-882'
+  );
+  assert.equal(maskedFacMatches.length, 1);
 });
 
 test('summarizePpmseLedger separates GMV, Escrow pass-through, Net Platform Revenue, and PPMSE tax', () => {
@@ -88,12 +191,12 @@ test('Director KYB curation and SPK intervention helpers update states determini
   const updatedPartners = applyPartnerKybDecision(
     INITIAL_PARTNER_QUEUE,
     'kyb-cand-01',
-    'verified'
+    'verified',
+    'NIB & CPKB lolos audit fisik'
   );
-  assert.equal(
-    updatedPartners.find((p) => p.id === 'kyb-cand-01')?.kyb_status,
-    'verified'
-  );
+  const verifiedPartner = updatedPartners.find((p) => p.id === 'kyb-cand-01');
+  assert.equal(verifiedPartner?.kyb_status, 'verified');
+  assert.equal(verifiedPartner?.kyb_data?.directorNote, 'NIB & CPKB lolos audit fisik');
 
   const updatedOrders = applyDirectorInterventionUpdate(
     INITIAL_ORDER_INTERVENTIONS,
@@ -102,10 +205,73 @@ test('Director KYB curation and SPK intervention helpers update states determini
       escrow_frozen: true,
       legal_permit_unlocked: true,
       assigned_factory: 'PT Bio Kosmetika Nusantara',
+      assigned_hub: 'Hub Maritim Tanjung Perak',
+      stage: 'qc_failed',
     }
   );
   const target = updatedOrders.find((o) => o.order_code === 'DHID-ORD-2026-882');
   assert.equal(target?.escrow_frozen, true);
   assert.equal(target?.legal_permit_unlocked, true);
   assert.equal(target?.assigned_factory, 'PT Bio Kosmetika Nusantara');
+  assert.equal(target?.assigned_hub, 'Hub Maritim Tanjung Perak');
+  assert.equal(target?.stage, 'qc_failed');
 });
+
+test('Executive pulse, partner/order filtering, KYB dossier formatting, and CSV export work cleanly', () => {
+  const pulse = buildEcosystemPulse(
+    INITIAL_PARTNER_QUEUE,
+    INITIAL_ORDER_INTERVENTIONS,
+    INITIAL_SECURITY_FLAGS,
+    INITIAL_AGING_ALERTS,
+    INITIAL_INVESTOR_COMMITMENTS
+  );
+  assert.equal(pulse.totalPartners, 6);
+  assert.equal(pulse.pendingKybCount, 5);
+  assert.equal(pulse.frozenEscrowCount, 1);
+  assert.equal(pulse.lockedLegalCount, 1);
+  assert.equal(pulse.overdueAgingCount, 2);
+  assert.equal(pulse.activeSecurityFlagsCount, 2);
+
+  const merged = mergeOrdersIntoPpmseLedger(INITIAL_PPMSE_LEDGER, [
+    ...INITIAL_ORDER_INTERVENTIONS,
+    {
+      order_code: 'DHID-ORD-2026-999',
+      brand_name: 'Karya Mandiri Tech',
+      trade_mode: 'domestic',
+      total_amount_idr: 100_000_000,
+      legal_permit_unlocked: true,
+      escrow_frozen: false,
+      dispute_note: null,
+      spk_code: 'DHID-SPK-999',
+      masked_title: 'PCB Controller Batch',
+      assigned_factory: 'PT Presisi Mekatronik ID',
+      assigned_logistics: 'PT Lintas Nusantara Kargo',
+      stage: 'dp_50_drawn',
+    },
+  ]);
+  assert.equal(merged.length, INITIAL_PPMSE_LEDGER.length + 1);
+  assert.equal(merged[0].order_code, 'DHID-ORD-2026-999');
+
+  const filteredPartners = filterPartnersForDirector(
+    INITIAL_PARTNER_QUEUE,
+    'factory',
+    'submitted',
+    'bio'
+  );
+  assert.equal(filteredPartners.length, 1);
+
+  const filteredOrders = filterOrdersForDirector(
+    INITIAL_ORDER_INTERVENTIONS,
+    'frozen',
+    'Nusa'
+  );
+  assert.equal(filteredOrders.length, 1);
+
+  const dossier = formatKybDataEntries(INITIAL_PARTNER_QUEUE[0].kyb_data);
+  assert.ok(dossier.some((d) => d.label === 'NIB Pabrik'));
+
+  const csv = exportPpmseLedgerCsv(INITIAL_PPMSE_LEDGER, 'IDR');
+  assert.ok(csv.includes('DHID-ORD-2026-882'));
+  assert.ok(csv.includes('GMV (IDR)'));
+});
+

@@ -19,7 +19,11 @@ import type {
   UserRole,
 } from './types/dhid';
 import { resolveCeoRouteAccess } from './utils/directorLogic';
-import { isValidPartnerRole, resolvePostAuthRoute } from './utils/profitSimulator';
+import {
+  isInternalStaffRole,
+  isValidPartnerRole,
+  resolvePostAuthRoute,
+} from './utils/profitSimulator';
 import { AuthWizardView } from './views/AuthWizardView';
 import { LandingView } from './views/LandingView';
 import { DirectorCommandCenter } from './views/workspaces/DirectorCommandCenter';
@@ -195,7 +199,11 @@ export default function App() {
     previewRoleParam === 'logistics' ||
     previewRoleParam === 'legal' ||
     previewRoleParam === 'investor' ||
-    previewRoleParam === 'super_admin';
+    previewRoleParam === 'super_admin' ||
+    previewRoleParam === 'ops_dispatch' ||
+    previewRoleParam === 'ops_kyb' ||
+    previewRoleParam === 'ops_finance' ||
+    previewRoleParam === 'ops_support';
 
   const effectiveRole: UserRole | null =
     profile?.role ?? (!session && isPreviewRole ? previewRoleParam : null);
@@ -243,7 +251,7 @@ export default function App() {
   if (!session && isPreviewRole) {
     const previewMeta: Record<
       UserRole,
-      { fullName: string; brandName: string; city: string }
+      { fullName: string; brandName: string; city: string; deptTitle?: string }
     > = {
       entrepreneur: {
         fullName: 'Nadia Kusuma',
@@ -279,10 +287,36 @@ export default function App() {
         fullName: 'Fakhri Arief',
         brandName: 'PT Domestiq Hub Indonesia',
         city: 'Jakarta, Indonesia',
+        deptTitle: 'Direktur Utama · President Director',
+      },
+      ops_dispatch: {
+        fullName: 'Reno Adiputra',
+        brandName: 'PT Domestiq Hub Indonesia',
+        city: 'Jakarta, Indonesia',
+        deptTitle: 'Divisi Supply Chain & Orkestrasi Pabrik',
+      },
+      ops_kyb: {
+        fullName: 'Nabila Kusumawardhani',
+        brandName: 'PT Domestiq Hub Indonesia',
+        city: 'Jakarta, Indonesia',
+        deptTitle: 'Divisi Manajemen Risiko & Kurasi KYB',
+      },
+      ops_finance: {
+        fullName: 'Bima Pratama, CPA',
+        brandName: 'PT Domestiq Hub Indonesia',
+        city: 'Jakarta, Indonesia',
+        deptTitle: 'Divisi Keuangan, Escrow PPMSE & Pajak',
+      },
+      ops_support: {
+        fullName: 'Nadya Maharani',
+        brandName: 'PT Domestiq Hub Indonesia',
+        city: 'Jakarta, Indonesia',
+        deptTitle: 'Divisi Brand Success & Eskalasi SLA',
       },
     };
 
     const meta = previewMeta[previewRoleParam];
+    const previewIsStaff = isInternalStaffRole(previewRoleParam);
     const previewProfile: UserProfile = profile ?? {
       id: `preview-${previewRoleParam}`,
       email: `${previewRoleParam}@domestiqhub.id`,
@@ -292,10 +326,12 @@ export default function App() {
       whatsapp: '+6281234567890',
       city_country: meta.city,
       currency: 'IDR',
-      kyb_status: previewRoleParam === 'super_admin' ? 'verified' : 'pending',
+      kyb_status: previewIsStaff ? 'verified' : 'pending',
+      ...(meta.deptTitle ? { department_title: meta.deptTitle } : {}),
+      ...(previewIsStaff ? { is_staff_active: true } : {}),
     };
 
-    if (previewProfile.role === 'super_admin') {
+    if (isInternalStaffRole(previewProfile.role)) {
       return (
         <DirectorCommandCenter
           profile={previewProfile}
@@ -322,8 +358,8 @@ export default function App() {
     );
   }
 
-  // Strictly render DirectorCommandCenter when authenticated profile.role === 'super_admin'
-  if (session && profile && profile.role === 'super_admin') {
+  // Strictly render DirectorCommandCenter when authenticated profile is any of the 5 internal corporate roles
+  if (session && profile && isInternalStaffRole(profile.role)) {
     return (
       <DirectorCommandCenter profile={profile} onSignOut={handleSignOut} />
     );
@@ -342,7 +378,7 @@ export default function App() {
   }
 
   if (route === 'workspace' && profile) {
-    if (profile.role === 'super_admin') {
+    if (isInternalStaffRole(profile.role)) {
       return (
         <DirectorCommandCenter profile={profile} onSignOut={handleSignOut} />
       );

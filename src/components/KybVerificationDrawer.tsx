@@ -344,7 +344,7 @@ export function KybVerificationDrawer({
               id="kyb-drawer-title"
               className="text-base font-bold text-[#0F172A] mt-0.5"
             >
-              {ROLE_TITLES[profile.role]}
+              {ROLE_TITLES[profile.role as PartnerRole] ?? 'Verifikasi KYB Ekosistem'}
             </h2>
           </div>
           <button

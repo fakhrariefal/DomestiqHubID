@@ -71,6 +71,10 @@ export function WorkspaceRouter({
         />
       );
     case 'super_admin':
+    case 'ops_dispatch':
+    case 'ops_kyb':
+    case 'ops_finance':
+    case 'ops_support':
       return <DirectorCommandCenter profile={profile} onSignOut={onSignOut} />;
   }
 }

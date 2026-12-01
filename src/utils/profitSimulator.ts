@@ -206,8 +206,25 @@ const VALID_ROLES: PartnerRole[] = [
   'investor',
 ];
 
+const INTERNAL_STAFF_ROLES: UserRole[] = [
+  'super_admin',
+  'ops_dispatch',
+  'ops_kyb',
+  'ops_finance',
+  'ops_support',
+];
+
 export function isValidPartnerRole(value: string | null | undefined): value is PartnerRole {
   return Boolean(value && VALID_ROLES.includes(value as PartnerRole));
+}
+
+export function isInternalStaffRole(
+  value: string | null | undefined
+): value is Extract<
+  UserRole,
+  'super_admin' | 'ops_dispatch' | 'ops_kyb' | 'ops_finance' | 'ops_support'
+> {
+  return Boolean(value && INTERNAL_STAFF_ROLES.includes(value as UserRole));
 }
 
 export function resolvePostAuthRoute(
@@ -225,11 +242,11 @@ export function resolvePostAuthRoute(
     };
   }
 
-  // Strictly route super_admin directly to Executive Command Center; never override via pendingRole
-  if (profile.role === 'super_admin') {
+  // Strictly route internal corporate staff directly to Executive Command Center; never override via pendingRole
+  if (isInternalStaffRole(profile.role)) {
     return {
       destination: 'workspace',
-      roleToApply: 'super_admin',
+      roleToApply: profile.role,
       shouldPersistRoleUpdate: false,
       shouldClearPendingRole: Boolean(safePendingRole),
     };

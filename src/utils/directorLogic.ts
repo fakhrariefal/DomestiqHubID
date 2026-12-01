@@ -1,16 +1,193 @@
 import type {
   AmlAntiPoachingFlag,
   CoOwnedToolingAsset,
+  CorporateComplianceItem,
+  CorporateOpexLog,
+  CurrencyCode,
   DirectorOrderIntervention,
+  ExecutiveModuleKey,
   FactoryKurScoreEntry,
   InternalRateCard,
+  InternalStaffMember,
+  InternalStaffRole,
+  InternalTicket,
+  InvestorCommitmentEntry,
   KybStatus,
+  PartnerRole,
   PpmseLedgerEntry,
   PpmseLedgerPeriod,
   StorageAgingAlert,
   UserProfile,
   UserRole,
 } from '../types/dhid';
+import { isInternalStaffRole } from './profitSimulator';
+
+export interface StaffPermissions {
+  role: InternalStaffRole | null;
+  roleTitle: string;
+  authoritySubtitle: string;
+  allowedModules: ExecutiveModuleKey[];
+  defaultModule: ExecutiveModuleKey;
+  canEditRateCards: boolean;
+  canEmergencyOverrideEscrow: boolean;
+  canManageStaff: boolean;
+  canViewClientFinancials: boolean;
+  canViewOpex: boolean;
+  canViewSupportTickets: boolean;
+  canViewCompliance: boolean;
+  canViewKurAndAml: boolean;
+  canViewScfAndTooling: boolean;
+  canManageStorageAging: boolean;
+  maskFactoryIdentities: boolean;
+}
+
+export const INTERNAL_ROLE_LABELS: Record<InternalStaffRole, string> = {
+  super_admin: 'Direktur Utama',
+  ops_dispatch: 'Supply Chain & Logistics Ops',
+  ops_kyb: 'Risk & Partner Curation',
+  ops_finance: 'Finance & Tax Controller',
+  ops_support: 'Brand Success & Helpdesk',
+};
+
+export const DEPARTMENT_PRESETS: Record<
+  Exclude<InternalStaffRole, 'super_admin'>,
+  string
+> = {
+  ops_dispatch: 'Divisi Supply Chain & Orkestrasi Pabrik',
+  ops_kyb: 'Divisi Manajemen Risiko, KUR & Kurasi KYB',
+  ops_finance: 'Divisi Keuangan, Escrow PPMSE & Pajak',
+  ops_support: 'Divisi Brand Success & Eskalasi SLA',
+};
+
+export function getPermissionsForInternalRole(
+  role: UserRole | null | undefined
+): StaffPermissions {
+  switch (role) {
+    case 'super_admin':
+      return {
+        role: 'super_admin',
+        roleTitle: 'President Director · Direktur Utama',
+        authoritySubtitle: 'Otoritas Penuh Eksekutif · super_admin',
+        allowedModules: [
+          'overview',
+          'ppmse_ledger',
+          'rate_cards',
+          'kyb_curation',
+          'spk_intervention',
+          'security_audit',
+          'staff_access',
+          'corporate_ops',
+        ],
+        defaultModule: 'overview',
+        canEditRateCards: true,
+        canEmergencyOverrideEscrow: true,
+        canManageStaff: true,
+        canViewClientFinancials: true,
+        canViewOpex: true,
+        canViewSupportTickets: true,
+        canViewCompliance: true,
+        canViewKurAndAml: true,
+        canViewScfAndTooling: true,
+        canManageStorageAging: true,
+        maskFactoryIdentities: false,
+      };
+    case 'ops_dispatch':
+      return {
+        role: 'ops_dispatch',
+        roleTitle: 'Supply Chain & Logistics Ops',
+        authoritySubtitle: 'Akses Terbatas · ops_dispatch',
+        allowedModules: ['spk_intervention'],
+        defaultModule: 'spk_intervention',
+        canEditRateCards: false,
+        canEmergencyOverrideEscrow: false,
+        canManageStaff: false,
+        canViewClientFinancials: false,
+        canViewOpex: false,
+        canViewSupportTickets: false,
+        canViewCompliance: false,
+        canViewKurAndAml: false,
+        canViewScfAndTooling: false,
+        canManageStorageAging: true,
+        maskFactoryIdentities: false,
+      };
+    case 'ops_kyb':
+      return {
+        role: 'ops_kyb',
+        roleTitle: 'Risk & Partner Curation',
+        authoritySubtitle: 'Akses Terbatas · ops_kyb',
+        allowedModules: ['kyb_curation', 'security_audit'],
+        defaultModule: 'kyb_curation',
+        canEditRateCards: false,
+        canEmergencyOverrideEscrow: false,
+        canManageStaff: false,
+        canViewClientFinancials: false,
+        canViewOpex: false,
+        canViewSupportTickets: false,
+        canViewCompliance: false,
+        canViewKurAndAml: true,
+        canViewScfAndTooling: false,
+        canManageStorageAging: false,
+        maskFactoryIdentities: false,
+      };
+    case 'ops_finance':
+      return {
+        role: 'ops_finance',
+        roleTitle: 'Finance & Tax Controller',
+        authoritySubtitle: 'Akses Terbatas · ops_finance',
+        allowedModules: ['ppmse_ledger', 'corporate_ops'],
+        defaultModule: 'ppmse_ledger',
+        canEditRateCards: false,
+        canEmergencyOverrideEscrow: false,
+        canManageStaff: false,
+        canViewClientFinancials: true,
+        canViewOpex: true,
+        canViewSupportTickets: false,
+        canViewCompliance: true,
+        canViewKurAndAml: false,
+        canViewScfAndTooling: false,
+        canManageStorageAging: false,
+        maskFactoryIdentities: true,
+      };
+    case 'ops_support':
+      return {
+        role: 'ops_support',
+        roleTitle: 'Brand Success & Helpdesk',
+        authoritySubtitle: 'Akses Terbatas · ops_support',
+        allowedModules: ['corporate_ops'],
+        defaultModule: 'corporate_ops',
+        canEditRateCards: false,
+        canEmergencyOverrideEscrow: false,
+        canManageStaff: false,
+        canViewClientFinancials: false,
+        canViewOpex: false,
+        canViewSupportTickets: true,
+        canViewCompliance: false,
+        canViewKurAndAml: false,
+        canViewScfAndTooling: false,
+        canManageStorageAging: false,
+        maskFactoryIdentities: true,
+      };
+    default:
+      return {
+        role: null,
+        roleTitle: 'Akses Ditolak',
+        authoritySubtitle: 'Non-Internal',
+        allowedModules: [],
+        defaultModule: 'overview',
+        canEditRateCards: false,
+        canEmergencyOverrideEscrow: false,
+        canManageStaff: false,
+        canViewClientFinancials: false,
+        canViewOpex: false,
+        canViewSupportTickets: false,
+        canViewCompliance: false,
+        canViewKurAndAml: false,
+        canViewScfAndTooling: false,
+        canManageStorageAging: false,
+        maskFactoryIdentities: true,
+      };
+  }
+}
 
 export interface CeoAccessDecision {
   allowDirectorCenter: boolean;
@@ -24,7 +201,7 @@ export function resolveCeoRouteAccess(
   const normalizedPath = pathname.trim().toLowerCase();
   const isCeoPath = normalizedPath.startsWith('/ceo-command');
 
-  if (role === 'super_admin') {
+  if (isInternalStaffRole(role)) {
     return {
       allowDirectorCenter: true,
       shouldRedirectToRoot: false,
@@ -359,7 +536,10 @@ export const INITIAL_ORDER_INTERVENTIONS: DirectorOrderIntervention[] = [
     spk_code: 'DHID-SPK-882',
     masked_title: 'Batch Formulasi Serum Botol 20ml (250 pcs)',
     assigned_factory: 'CV Karya Sentosa Lab',
+    assigned_hub: 'Hub Logistik Jababeka 01',
     assigned_logistics: 'PT Lintas Nusantara Kargo',
+    assigned_legal: 'Kusuma Legal & IP Advisory',
+    bl_awb_uploaded: false,
     stage: 'hub_shipped_30',
   },
   {
@@ -373,7 +553,10 @@ export const INITIAL_ORDER_INTERVENTIONS: DirectorOrderIntervention[] = [
     spk_code: 'DHID-SPK-891',
     masked_title: 'Minuman Serbuk Kolagen Sachet (400 Box)',
     assigned_factory: 'PT Bio Kosmetika Nusantara',
+    assigned_hub: 'Cikarang Cold & Secure Hub 03',
     assigned_logistics: 'PT Samudera Express Cargo',
+    assigned_legal: 'Kantor Notaris & Konsultan HAKI Ratnasari',
+    bl_awb_uploaded: false,
     stage: 'dp_50_drawn',
   },
   {
@@ -387,8 +570,41 @@ export const INITIAL_ORDER_INTERVENTIONS: DirectorOrderIntervention[] = [
     spk_code: 'DHID-SPK-905',
     masked_title: 'Smart Telemetry Sensor Enclosure (150 Unit)',
     assigned_factory: 'PT Presisi Mekatronik ID',
+    assigned_hub: 'Hub Maritim Tanjung Perak',
     assigned_logistics: 'PT Lintas Nusantara Kargo',
+    assigned_legal: 'Kusuma Legal & IP Advisory',
+    bl_awb_uploaded: true,
     stage: 'qc_passed_20',
+  },
+];
+
+export const INITIAL_INVESTOR_COMMITMENTS: InvestorCommitmentEntry[] = [
+  {
+    id: 'inv-cmt-01',
+    deal_code: 'DHID-FIN-882',
+    deal_title: 'Batch Ekspor Serum Kosmetik SG (Escrow-Backed PO)',
+    investor_name: 'Nusantara Growth Capital',
+    amount_idr: 250_000_000,
+    tax_mode: 'PPh 23 · 15% Domestik',
+    created_at: '2026-11-28T09:15:00Z',
+  },
+  {
+    id: 'inv-cmt-02',
+    deal_code: 'DHID-FIN-905',
+    deal_title: 'Modal Kerja Mesin CNC & IoT Assembly Line 02',
+    investor_name: 'Mandala Supply Chain Fund',
+    amount_idr: 420_000_000,
+    tax_mode: 'PPh 23 · 15% Domestik',
+    created_at: '2026-11-29T14:20:00Z',
+  },
+  {
+    id: 'inv-cmt-03',
+    deal_code: 'DHID-FIN-912',
+    deal_title: 'Pre-Shipment Export Financing Apparel EU',
+    investor_name: 'Merlion Trade Partners Pte Ltd',
+    amount_idr: 300_000_000,
+    tax_mode: 'PPh 26 · 10% DGT Treaty SG',
+    created_at: '2026-11-30T11:05:00Z',
   },
 ];
 
@@ -449,6 +665,7 @@ export const INITIAL_AGING_ALERTS: StorageAgingAlert[] = [
     aging_days: 64,
     pallets: 3,
     daily_surcharge_idr: 90_000,
+    action_taken: 'Menunggu Tindakan',
   },
   {
     rack_code: 'R-D04',
@@ -457,6 +674,7 @@ export const INITIAL_AGING_ALERTS: StorageAgingAlert[] = [
     aging_days: 71,
     pallets: 2,
     daily_surcharge_idr: 60_000,
+    action_taken: 'Menunggu Tindakan',
   },
 ];
 
@@ -482,11 +700,20 @@ export const INITIAL_SECURITY_FLAGS: AmlAntiPoachingFlag[] = [
 export function applyPartnerKybDecision(
   partners: UserProfile[],
   partnerId: string,
-  decision: Extract<KybStatus, 'verified' | 'rejected'>
+  decision: Extract<KybStatus, 'verified' | 'rejected'>,
+  curationNote?: string
 ): UserProfile[] {
-  return partners.map((p) =>
-    p.id === partnerId ? { ...p, kyb_status: decision } : p
-  );
+  return partners.map((p) => {
+    if (p.id !== partnerId) return p;
+    const nextKybData = curationNote?.trim()
+      ? { ...(p.kyb_data ?? {}), directorNote: curationNote.trim() }
+      : p.kyb_data;
+    return {
+      ...p,
+      kyb_status: decision,
+      ...(nextKybData ? { kyb_data: nextKybData } : {}),
+    };
+  });
 }
 
 export function applyDirectorInterventionUpdate(
@@ -496,10 +723,14 @@ export function applyDirectorInterventionUpdate(
     Pick<
       DirectorOrderIntervention,
       | 'assigned_factory'
+      | 'assigned_hub'
       | 'assigned_logistics'
+      | 'assigned_legal'
+      | 'bl_awb_uploaded'
       | 'escrow_frozen'
       | 'legal_permit_unlocked'
       | 'dispute_note'
+      | 'stage'
     >
   >
 ): DirectorOrderIntervention[] {
@@ -507,3 +738,514 @@ export function applyDirectorInterventionUpdate(
     item.order_code === orderCode ? { ...item, ...patch } : item
   );
 }
+
+export function mergeOrdersIntoPpmseLedger(
+  baseLedger: PpmseLedgerEntry[],
+  orders: DirectorOrderIntervention[]
+): PpmseLedgerEntry[] {
+  const existingCodes = new Set(baseLedger.map((row) => row.order_code));
+  const extraRows: PpmseLedgerEntry[] = orders
+    .filter((ord) => !existingCodes.has(ord.order_code))
+    .map((ord) => {
+      const gmv = Math.max(0, Math.round(ord.total_amount_idr));
+      const netRevenue = Math.round(gmv * 0.24);
+      const escrowPassThrough = Math.max(0, gmv - netRevenue);
+      const taxEstimate = Math.round(netRevenue * 0.11);
+      const settlementState: PpmseLedgerEntry['settlement_state'] = ord.escrow_frozen
+        ? 'Escrow Terkunci'
+        : ord.stage === 'qc_passed_20'
+        ? 'Selesai'
+        : 'Sebagian Cair';
+
+      return {
+        ledger_code: `LDG-${ord.order_code.slice(-6)}`,
+        order_code: ord.order_code,
+        brand_name: ord.brand_name,
+        category_label: `${ord.masked_title} (${ord.trade_mode === 'export' ? 'Ekspor' : 'Domestik'})`,
+        gmv_idr: gmv,
+        escrow_pass_through_idr: escrowPassThrough,
+        net_platform_revenue_idr: netRevenue,
+        ppmse_tax_estimate_idr: taxEstimate,
+        settlement_state: settlementState,
+      };
+    });
+
+  return [...extraRows, ...baseLedger];
+}
+
+export interface EcosystemPulseMetrics {
+  roleCounts: Record<PartnerRole, { total: number; verified: number; pending: number }>;
+  totalPartners: number;
+  verifiedPartners: number;
+  pendingKybCount: number;
+  frozenEscrowCount: number;
+  lockedLegalCount: number;
+  overdueAgingCount: number;
+  activeSecurityFlagsCount: number;
+  totalEscrowPipelineIdr: number;
+  totalInvestorCommitmentsIdr: number;
+}
+
+export function buildEcosystemPulse(
+  partners: UserProfile[],
+  orders: DirectorOrderIntervention[],
+  flags: AmlAntiPoachingFlag[],
+  agingAlerts: StorageAgingAlert[],
+  commitments: InvestorCommitmentEntry[]
+): EcosystemPulseMetrics {
+  const roleCounts: Record<PartnerRole, { total: number; verified: number; pending: number }> = {
+    entrepreneur: { total: 0, verified: 0, pending: 0 },
+    factory: { total: 0, verified: 0, pending: 0 },
+    warehouse: { total: 0, verified: 0, pending: 0 },
+    logistics: { total: 0, verified: 0, pending: 0 },
+    legal: { total: 0, verified: 0, pending: 0 },
+    investor: { total: 0, verified: 0, pending: 0 },
+  };
+
+  for (const partner of partners) {
+    if (isInternalStaffRole(partner.role)) continue;
+    const bucket = roleCounts[partner.role];
+    if (!bucket) continue;
+    bucket.total += 1;
+    if (partner.kyb_status === 'verified') {
+      bucket.verified += 1;
+    } else if (partner.kyb_status === 'pending' || partner.kyb_status === 'submitted') {
+      bucket.pending += 1;
+    }
+  }
+
+  const externalPartners = partners.filter((p) => !isInternalStaffRole(p.role));
+
+  return {
+    roleCounts,
+    totalPartners: externalPartners.length,
+    verifiedPartners: externalPartners.filter((p) => p.kyb_status === 'verified').length,
+    pendingKybCount: externalPartners.filter(
+      (p) => p.kyb_status === 'pending' || p.kyb_status === 'submitted'
+    ).length,
+    frozenEscrowCount: orders.filter((o) => o.escrow_frozen).length,
+    lockedLegalCount: orders.filter((o) => !o.legal_permit_unlocked).length,
+    overdueAgingCount: agingAlerts.filter((a) => a.action_taken !== 'Dijadwalkan Retur').length,
+    activeSecurityFlagsCount: flags.filter((f) => !f.resolved).length,
+    totalEscrowPipelineIdr: orders.reduce((sum, o) => sum + (Number(o.total_amount_idr) || 0), 0),
+    totalInvestorCommitmentsIdr: commitments.reduce((sum, c) => sum + (Number(c.amount_idr) || 0), 0),
+  };
+}
+
+export function filterPartnersForDirector(
+  partners: UserProfile[],
+  roleFilter: 'all' | PartnerRole,
+  kybFilter: 'all' | KybStatus,
+  searchQuery: string
+): UserProfile[] {
+  const q = searchQuery.trim().toLowerCase();
+  return partners.filter((p) => {
+    if (isInternalStaffRole(p.role)) return false;
+    if (roleFilter !== 'all' && p.role !== roleFilter) return false;
+    const status = p.kyb_status ?? 'pending';
+    if (kybFilter !== 'all' && status !== kybFilter) return false;
+    if (!q) return true;
+    return (
+      p.full_name.toLowerCase().includes(q) ||
+      p.brand_name.toLowerCase().includes(q) ||
+      (p.email ?? '').toLowerCase().includes(q) ||
+      (p.onboarding_code ?? p.id).toLowerCase().includes(q) ||
+      p.city_country.toLowerCase().includes(q)
+    );
+  });
+}
+
+export type OrderInterventionFilter = 'all' | 'frozen' | 'legal_locked' | 'export' | 'domestic';
+
+export function filterOrdersForDirector(
+  orders: DirectorOrderIntervention[],
+  filterMode: OrderInterventionFilter,
+  searchQuery: string
+): DirectorOrderIntervention[] {
+  const q = searchQuery.trim().toLowerCase();
+  return orders.filter((ord) => {
+    if (filterMode === 'frozen' && !ord.escrow_frozen) return false;
+    if (filterMode === 'legal_locked' && ord.legal_permit_unlocked) return false;
+    if (filterMode === 'export' && ord.trade_mode !== 'export') return false;
+    if (filterMode === 'domestic' && ord.trade_mode !== 'domestic') return false;
+    if (!q) return true;
+    return (
+      ord.order_code.toLowerCase().includes(q) ||
+      ord.spk_code.toLowerCase().includes(q) ||
+      ord.brand_name.toLowerCase().includes(q) ||
+      ord.masked_title.toLowerCase().includes(q) ||
+      ord.assigned_factory.toLowerCase().includes(q) ||
+      ord.assigned_logistics.toLowerCase().includes(q)
+    );
+  });
+}
+
+const KYB_FIELD_LABELS: Record<string, string> = {
+  entityType: 'Tipe Entitas',
+  nikOrNib: 'NIK / NIB',
+  npwpOrPassport: 'NPWP / Passport UBO',
+  returnAddress: 'Alamat Retur',
+  hakiStatus: 'Status HAKI DJKI',
+  factoryNib: 'NIB Pabrik',
+  capacitySpec: 'Kapasitas & Sertifikasi',
+  ndaAgreed: 'Persetujuan NDA Blind Shipping',
+  siujptPpjkNumber: 'Izin SIUJPT / PPJK',
+  hasDgCert: 'Sertifikasi Dangerous Goods',
+  areaSqm: 'Luas Gudang (m²)',
+  hasDgZone: 'Zona Dangerous Goods',
+  legalLicenseNumber: 'Nomor Lisensi Notaris / AHU',
+  taxResidencyStatus: 'Status Pajak Investor',
+  uboOfacCleared: 'Verifikasi UBO / OFAC',
+  directorNote: 'Catatan Direksi',
+};
+
+export function formatKybDataEntries(
+  kybData?: Record<string, string | boolean | number>
+): Array<{ key: string; label: string; value: string }> {
+  if (!kybData) return [];
+  return Object.entries(kybData)
+    .filter(([, value]) => value !== '' && value !== undefined && value !== null)
+    .map(([key, value]) => ({
+      key,
+      label: KYB_FIELD_LABELS[key] ?? key,
+      value:
+        typeof value === 'boolean'
+          ? value
+            ? 'Ya / Terpenuhi'
+            : 'Belum'
+          : String(value),
+    }));
+}
+
+function escapeCsvCell(value: string | number): string {
+  const str = String(value);
+  if (/[",\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function exportPpmseLedgerCsv(
+  entries: PpmseLedgerEntry[],
+  currency: CurrencyCode
+): string {
+  const header = [
+    'Kode Ledger',
+    'Kode Order',
+    'Brand Owner',
+    'Kategori',
+    `GMV (${currency})`,
+    `Escrow Pass-Through (${currency})`,
+    `Net Revenue PT DHID (${currency})`,
+    `Estimasi Pajak PPMSE (${currency})`,
+    'Status Settlement',
+  ];
+
+  const multiplier = currency === 'USD' ? 1 / 16000 : currency === 'SGD' ? 1 / 12000 : 1;
+  const rows = entries.map((row) => [
+    row.ledger_code,
+    row.order_code,
+    row.brand_name,
+    row.category_label,
+    (row.gmv_idr * multiplier).toFixed(currency === 'IDR' ? 0 : 2),
+    (row.escrow_pass_through_idr * multiplier).toFixed(currency === 'IDR' ? 0 : 2),
+    (row.net_platform_revenue_idr * multiplier).toFixed(currency === 'IDR' ? 0 : 2),
+    (row.ppmse_tax_estimate_idr * multiplier).toFixed(currency === 'IDR' ? 0 : 2),
+    row.settlement_state,
+  ]);
+
+  return [header, ...rows]
+    .map((cols) => cols.map(escapeCsvCell).join(','))
+    .join('\n');
+}
+
+// ============================================================================
+// MODULE 6 & MODULE 7: INTERNAL STAFF GOVERNANCE, CORPORATE OPEX & SLA DESK
+// ============================================================================
+
+export const INITIAL_INTERNAL_STAFF: InternalStaffMember[] = [
+  {
+    id: 'staff-ceo-001',
+    email: 'fakhri@domestiqhub.id',
+    full_name: 'Fakhri Arief',
+    role: 'super_admin',
+    department_title: 'Direktur Utama · President Director',
+    is_staff_active: true,
+    invite_status: 'Aktif',
+    created_at: '2026-01-10T08:00:00Z',
+  },
+  {
+    id: 'staff-dsp-002',
+    email: 'reno.supplychain@domestiqhub.id',
+    full_name: 'Reno Adiputra',
+    role: 'ops_dispatch',
+    department_title: 'Lead Supply Chain & Logistics Ops',
+    is_staff_active: true,
+    invite_status: 'Aktif',
+    created_at: '2026-03-14T09:00:00Z',
+  },
+  {
+    id: 'staff-kyb-003',
+    email: 'nabila.risk@domestiqhub.id',
+    full_name: 'Nabila Kusumawardhani',
+    role: 'ops_kyb',
+    department_title: 'Risk & Partner Curation Analyst',
+    is_staff_active: true,
+    invite_status: 'Aktif',
+    created_at: '2026-04-02T09:00:00Z',
+  },
+  {
+    id: 'staff-fin-004',
+    email: 'bima.finance@domestiqhub.id',
+    full_name: 'Bima Pratama, CPA',
+    role: 'ops_finance',
+    department_title: 'Finance & Tax Controller (PPMSE)',
+    is_staff_active: true,
+    invite_status: 'Aktif',
+    created_at: '2026-05-11T09:00:00Z',
+  },
+  {
+    id: 'staff-sup-005',
+    email: 'nadya.helpdesk@domestiqhub.id',
+    full_name: 'Nadya Maharani',
+    role: 'ops_support',
+    department_title: 'Brand Success & SLA Helpdesk',
+    is_staff_active: true,
+    invite_status: 'Aktif',
+    created_at: '2026-07-19T09:00:00Z',
+  },
+];
+
+export const INITIAL_CORPORATE_OPEX_LOGS: CorporateOpexLog[] = [
+  {
+    id: 'opx-001',
+    opex_code: 'OPX-2026-1201',
+    category: 'Gaji Staf',
+    description: 'Payroll Tim Operasional Internal & Compliance Officer (Desember 2026)',
+    amount_idr: 94_500_000,
+    incurred_date: '2026-12-01',
+    approved_by: 'Fakhri Arief',
+    status: 'Dibayar Petty Cash',
+  },
+  {
+    id: 'opx-002',
+    opex_code: 'OPX-2026-1202',
+    category: 'Server & Cloud',
+    description: 'Infrastruktur Cloud Supabase Pro, Firebase Hosting & WAF Audit Logs',
+    amount_idr: 14_250_000,
+    incurred_date: '2026-12-01',
+    approved_by: 'Bima Pratama, CPA',
+    status: 'Disetujui',
+  },
+  {
+    id: 'opx-003',
+    opex_code: 'OPX-2026-1203',
+    category: 'Operasional Survei Pabrik',
+    description: 'Audit Fisik CPKB & Mesin CNC Mitra Baru Wilayah Bekasi - Cikarang',
+    amount_idr: 6_800_000,
+    incurred_date: '2026-11-29',
+    approved_by: 'Bima Pratama, CPA',
+    status: 'Dibayar Petty Cash',
+  },
+  {
+    id: 'opx-004',
+    opex_code: 'OPX-2026-1204',
+    category: 'Legalitas Internal',
+    description: 'Pembaruan Jasa Konsultan PSE Komdigi & Audit Perlindungan Data (UU PDP)',
+    amount_idr: 18_500_000,
+    incurred_date: '2026-11-27',
+    approved_by: 'Fakhri Arief',
+    status: 'Diajukan',
+  },
+];
+
+export const INITIAL_INTERNAL_TICKETS: InternalTicket[] = [
+  {
+    id: 'tkt-001',
+    ticket_code: 'TKT-2026-411',
+    requester_brand: 'Lumina Botanika ID',
+    masked_spk_ref: 'DHID-SPK-882',
+    masked_factory_code: 'DHID-FAC-882',
+    subject: 'Permintaan percepatan jadwal QC sampul primer botol serum 20ml',
+    priority: 'Tinggi',
+    sla_deadline_hours: 12,
+    elapsed_hours: 9,
+    assigned_dept: 'ops_dispatch',
+    status: 'Terbuka',
+    created_at: '2026-12-01T00:30:00Z',
+  },
+  {
+    id: 'tkt-002',
+    ticket_code: 'TKT-2026-412',
+    requester_brand: 'Velvet Glow Pte Ltd',
+    masked_spk_ref: 'DHID-ORD-2026-901',
+    masked_factory_code: 'DHID-FAC-314',
+    subject: 'Klarifikasi dokumen UBO Singapura & kesesuaian NPWP penerima faktur',
+    priority: 'Sedang',
+    sla_deadline_hours: 24,
+    elapsed_hours: 14,
+    assigned_dept: 'ops_kyb',
+    status: 'Dieskalasi',
+    resolution_note: 'Diteruskan ke Divisi Risiko untuk verifikasi akta ACRA.',
+    created_at: '2026-11-30T19:00:00Z',
+  },
+  {
+    id: 'tkt-003',
+    ticket_code: 'TKT-2026-413',
+    requester_brand: 'Sari Nutri Indonesia',
+    masked_spk_ref: 'DHID-SPK-891',
+    masked_factory_code: 'DHID-FAC-314',
+    subject: 'Konfirmasi nomor resi white-label batch dropship Hub Cikarang 03',
+    priority: 'Rendah',
+    sla_deadline_hours: 48,
+    elapsed_hours: 11,
+    assigned_dept: 'ops_support',
+    status: 'Selesai',
+    resolution_note: 'Manifest AWB dikirim tanpa membuka identitas pabrik.',
+    created_at: '2026-11-30T10:15:00Z',
+  },
+];
+
+export const INITIAL_CORPORATE_COMPLIANCE: CorporateComplianceItem[] = [
+  {
+    code: 'CMP-OSS-01',
+    title: 'Pelaporan LKPM Triwulan IV (OSS-RBA BKPM)',
+    regulator: 'Kementerian Investasi / BKPM',
+    cadence: 'Triwulanan',
+    due_date: '2027-01-10',
+    status: 'Mendekati Jatuh Tempo',
+  },
+  {
+    code: 'CMP-TAX-02',
+    title: 'SPT Masa PPN PMSE & Bukti Potong PPh 23/26',
+    regulator: 'Direktorat Jenderal Pajak (DJP)',
+    cadence: 'Bulanan',
+    due_date: '2026-12-20',
+    status: 'Mendekati Jatuh Tempo',
+  },
+  {
+    code: 'CMP-PSE-03',
+    title: 'Pemutakhiran Sertifikat PSE Lingkup Privat',
+    regulator: 'Komdigi RI',
+    cadence: 'Tahunan',
+    due_date: '2027-03-15',
+    status: 'Patuh / Selesai',
+  },
+  {
+    code: 'CMP-PDP-04',
+    title: 'Audit Kepatuhan Enkripsi Data Mitra (UU No. 27/2022 PDP)',
+    regulator: 'Internal Audit & Komdigi',
+    cadence: 'Semesteran',
+    due_date: '2026-12-28',
+    status: 'Perlu Tindakan',
+  },
+];
+
+export function validateInternalStaffEmail(email: string): {
+  valid: boolean;
+  normalizedEmail: string;
+  error?: string;
+} {
+  const normalized = email.trim().toLowerCase();
+  const basicFormat = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!normalized || !basicFormat.test(normalized)) {
+    return {
+      valid: false,
+      normalizedEmail: normalized,
+      error: 'Masukkan alamat email yang valid.',
+    };
+  }
+  if (!normalized.endsWith('@domestiqhub.id')) {
+    return {
+      valid: false,
+      normalizedEmail: normalized,
+      error: 'Staf internal wajib menggunakan email korporat resmi @domestiqhub.id.',
+    };
+  }
+  return { valid: true, normalizedEmail: normalized };
+}
+
+export interface CorporateOpexSummary {
+  totalOpexIdr: number;
+  paidPettyCashIdr: number;
+  pendingApprovalIdr: number;
+  itemCount: number;
+}
+
+export function summarizeCorporateOpex(
+  logs: CorporateOpexLog[]
+): CorporateOpexSummary {
+  return logs.reduce<CorporateOpexSummary>(
+    (acc, item) => {
+      acc.totalOpexIdr += item.amount_idr;
+      if (item.status === 'Dibayar Petty Cash') {
+        acc.paidPettyCashIdr += item.amount_idr;
+      } else if (item.status === 'Diajukan') {
+        acc.pendingApprovalIdr += item.amount_idr;
+      }
+      acc.itemCount += 1;
+      return acc;
+    },
+    {
+      totalOpexIdr: 0,
+      paidPettyCashIdr: 0,
+      pendingApprovalIdr: 0,
+      itemCount: 0,
+    }
+  );
+}
+
+export function getSlaStatusInfo(
+  ticket: Pick<InternalTicket, 'sla_deadline_hours' | 'elapsed_hours' | 'status'>
+): {
+  remainingHours: number;
+  isBreached: boolean;
+  isWarning: boolean;
+  label: string;
+} {
+  if (ticket.status === 'Selesai') {
+    return {
+      remainingHours: 0,
+      isBreached: false,
+      isWarning: false,
+      label: 'SLA Terpenuhi',
+    };
+  }
+  const remaining = ticket.sla_deadline_hours - ticket.elapsed_hours;
+  if (remaining <= 0) {
+    return {
+      remainingHours: 0,
+      isBreached: true,
+      isWarning: true,
+      label: `Melewati SLA (${Math.abs(remaining)}j)`,
+    };
+  }
+  const isWarning = remaining <= 4;
+  return {
+    remainingHours: remaining,
+    isBreached: false,
+    isWarning,
+    label: `Sisa ${remaining} jam (Target ${ticket.sla_deadline_hours}j)`,
+  };
+}
+
+export function filterInternalTickets(
+  tickets: InternalTicket[],
+  statusFilter: 'all' | InternalTicket['status'],
+  searchQuery: string
+): InternalTicket[] {
+  const q = searchQuery.trim().toLowerCase();
+  return tickets.filter((t) => {
+    if (statusFilter !== 'all' && t.status !== statusFilter) return false;
+    if (!q) return true;
+    return (
+      t.ticket_code.toLowerCase().includes(q) ||
+      t.requester_brand.toLowerCase().includes(q) ||
+      t.masked_spk_ref.toLowerCase().includes(q) ||
+      t.masked_factory_code.toLowerCase().includes(q) ||
+      t.subject.toLowerCase().includes(q)
+    );
+  });
+}
+
+
