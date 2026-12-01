@@ -39,6 +39,7 @@ import { AccountingAutomationSection } from '../../components/director/Accountin
 import { HrdOpsModule } from '../../components/director/HrdOpsModule';
 import {
   applyDirectorOrderInterventionInDb,
+  clearAllDatabaseTablesInDb,
   createCorporateOpexLogInDb,
   createInternalTicketInDb,
   deleteAutomatedJournalInDb,
@@ -1821,7 +1822,7 @@ export function DirectorCommandCenter({
   };
 
   // Wipe 100% of dummy / seeded simulation records (Admin Only)
-  const handleClearAllDummyData = () => {
+  const handleClearAllDummyData = async () => {
     if (!permissions.canDeleteAdminRecords) return;
     const allDummyIds = [
       ...INITIAL_PPMSE_LEDGER.map((r) => r.ledger_code),
@@ -1843,35 +1844,32 @@ export function DirectorCommandCenter({
       ...INITIAL_HRD_LEAVES.map((l) => l.leave_code),
       ...INITIAL_HRD_CANDIDATES.map((c) => c.candidate_code),
     ];
-    const dummySet = new Set(allDummyIds);
     markDummyCleared(allDummyIds);
 
-    setBasePpmseLedger((prev) => prev.filter((r) => !dummySet.has(r.ledger_code)));
-    setPartners((prev) => prev.filter((p) => !dummySet.has(p.id)));
-    setOrders((prev) => prev.filter((o) => !dummySet.has(o.order_code)));
-    setCommitments((prev) => prev.filter((c) => !dummySet.has(c.id)));
-    setKurScores((prev) => prev.filter((k) => !dummySet.has(k.factory_code)));
-    setToolingAssets((prev) => prev.filter((t) => !dummySet.has(t.asset_code)));
-    setAgingAlerts((prev) => prev.filter((a) => !dummySet.has(a.rack_code)));
-    setSecurityFlags((prev) => prev.filter((f) => !dummySet.has(f.flag_code)));
-    setAutomatedJournals((prev) =>
-      prev.filter((j) => !dummySet.has(j.journal_code))
-    );
-    setInternalStaff((prev) => prev.filter((s) => !dummySet.has(s.id)));
-    setOpexLogs((prev) => prev.filter((o) => !dummySet.has(o.opex_code)));
-    setTickets((prev) => prev.filter((t) => !dummySet.has(t.ticket_code)));
-    setComplianceItems((prev) => prev.filter((c) => !dummySet.has(c.code)));
-    setHrdEmployees((prev) =>
-      prev.filter((e) => !dummySet.has(e.employee_code))
-    );
-    setHrdLeaves((prev) => prev.filter((l) => !dummySet.has(l.leave_code)));
-    setHrdCandidates((prev) =>
-      prev.filter((c) => !dummySet.has(c.candidate_code))
-    );
+    setBasePpmseLedger([]);
+    setPartners((prev) => prev.filter((p) => p.role === 'super_admin' || p.email === profile.email));
+    setOrders([]);
+    setCommitments([]);
+    setKurScores([]);
+    setToolingAssets([]);
+    setAgingAlerts([]);
+    setSecurityFlags([]);
+    setAutomatedJournals([]);
+    setInternalStaff((prev) => prev.filter((s) => s.role === 'super_admin' || s.email === profile.email));
+    setOpexLogs([]);
+    setTickets([]);
+    setComplianceItems([]);
+    setHrdEmployees([]);
+    setHrdLeaves([]);
+    setHrdCandidates([]);
+
+    const dbRes = await clearAllDatabaseTablesInDb(isPreview);
 
     setFeedback({
-      type: 'success',
-      text: '100% data simulasi/dummy dibersihkan permanen. Konsol siap digunakan untuk operasional live PT Domestiq Hub Indonesia.',
+      type: dbRes.error ? 'error' : 'success',
+      text: dbRes.error
+        ? `Data lokal dibersihkan, catatan Supabase: ${dbRes.error}`
+        : '100% data simulasi & database live dibersihkan total. Konsol bersih dan siap untuk operasional real.',
     });
   };
 

@@ -990,6 +990,18 @@ export async function deleteMasterOrderInDb(
     : { syncedToDb: true, error: null };
 }
 
+export async function clearAllDatabaseTablesInDb(
+  isPreview?: boolean
+): Promise<{ syncedToDb: boolean; error: string | null }> {
+  if (isPreview || !supabase) {
+    return { syncedToDb: false, error: null };
+  }
+  const { error } = await supabase.rpc('clear_all_app_data');
+  return error
+    ? { syncedToDb: false, error: error.message }
+    : { syncedToDb: true, error: null };
+}
+
 export async function deleteCorporateOpexLogInDb(
   opexCode: string,
   isPreview?: boolean
