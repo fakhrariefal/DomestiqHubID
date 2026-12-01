@@ -18,13 +18,17 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps
+          else
+            npm install --legacy-peer-deps
+          fi
 
       - name: Run unit tests
-        run: npx --yes tsx --test src/utils/profitSimulator.test.ts
+        run: npx --yes tsx --test src/utils/profitSimulator.test.ts src/utils/workspaceLogic.test.ts src/utils/directorLogic.test.ts
 
       - name: Typecheck
         run: npm run lint
