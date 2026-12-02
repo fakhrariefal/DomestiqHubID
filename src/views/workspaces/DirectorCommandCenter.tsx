@@ -469,9 +469,7 @@ export function DirectorCommandCenter({
       ]);
       setSyncingDb(false);
 
-      if (profilesRes.data.length > 0) {
-        setPartners(profilesRes.data);
-      }
+      setPartners(profilesRes.data ?? []);
       if (rateCardsRes.data.length > 0) {
         setRateCards((prev) =>
           prev.map((baseCard) => {
@@ -482,36 +480,18 @@ export function DirectorCommandCenter({
           })
         );
       }
-      if (ordersRes.data.length > 0) {
-        setOrders(ordersRes.data);
-      }
-      if (commitmentsRes.data.length > 0) {
-        setCommitments(commitmentsRes.data);
-      }
-      if (staffRes.data.length > 0) {
-        setInternalStaff(staffRes.data);
-      }
-      if (opexRes.data.length > 0) {
-        setOpexLogs(opexRes.data);
-      }
-      if (ticketsRes.data.length > 0) {
-        setTickets(ticketsRes.data);
-      }
+      setOrders(ordersRes.data ?? []);
+      setCommitments(commitmentsRes.data ?? []);
+      setInternalStaff(staffRes.data ?? []);
+      setOpexLogs(opexRes.data ?? []);
+      setTickets(ticketsRes.data ?? []);
       if (accountingRes.data) {
         setAccountingPolicy(accountingRes.data);
       }
-      if (journalsRes.data.length > 0) {
-        setAutomatedJournals(journalsRes.data);
-      }
-      if (hrdRes.employees.length > 0) {
-        setHrdEmployees(hrdRes.employees);
-      }
-      if (hrdRes.leaves.length > 0) {
-        setHrdLeaves(hrdRes.leaves);
-      }
-      if (hrdRes.candidates.length > 0) {
-        setHrdCandidates(hrdRes.candidates);
-      }
+      setAutomatedJournals(journalsRes.data ?? []);
+      setHrdEmployees(hrdRes.employees ?? []);
+      setHrdLeaves(hrdRes.leaves ?? []);
+      setHrdCandidates(hrdRes.candidates ?? []);
 
       setLastSyncedAt(
         new Date().toLocaleTimeString('id-ID', {
